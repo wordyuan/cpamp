@@ -181,6 +181,17 @@ export const buildEventRows = (
         requestServiceTier ||
         readString(detail.service_tier ?? detail.serviceTier) ||
         responseServiceTier;
+      // Fast Mode: the effective service tier is 'priority' (CPA v8.0.39+
+      // reports it as effective_service_tier), or the model alias ends in
+      // '-fast'. The literal word "fast" never appears as a tier value.
+      const effectiveServiceTier = requestServiceTier || serviceTier || responseServiceTier;
+      const isFastModel = (value: string) =>
+        value.trim().toLowerCase().endsWith('-fast');
+      const isFast =
+        effectiveServiceTier.trim().toLowerCase() === 'priority' ||
+        isFastModel(requestedModel) ||
+        isFastModel(resolvedModel) ||
+        isFastModel(responseModel);
       const executorType = readString(detail.executor_type ?? detail.executorType);
       const failStatusCodeRaw = detail.fail_status_code ?? detail.failStatusCode;
       const failStatusCode =
@@ -287,6 +298,7 @@ export const buildEventRows = (
         serviceTier,
         requestServiceTier,
         responseServiceTier,
+        isFast,
         executorType,
         failStatusCode: normalizedFailStatusCode,
         failSummary,
@@ -323,6 +335,7 @@ export const buildEventRows = (
           serviceTier,
           requestServiceTier,
           responseServiceTier,
+          isFast ? 'fast' : undefined,
           executorType,
           normalizedFailStatusCode,
           failSummary,

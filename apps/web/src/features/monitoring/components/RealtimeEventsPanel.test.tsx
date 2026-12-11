@@ -82,6 +82,8 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     'monitoring.this_call_usage': 'Usage',
     'monitoring.ttft_short': 'TTFT',
     'monitoring.model_mismatch': 'Model mismatch',
+    'monitoring.realtime_fast_badge': 'Fast',
+    'monitoring.realtime_fast_badge_hint': 'Fast Mode hint',
     'monitoring.requested_model': 'Requested model',
     'monitoring.resolved_model': 'Routed model',
     'monitoring.response_model': 'Response model',
@@ -607,6 +609,49 @@ describe('RealtimeEventsPanel', () => {
       expect(markup).not.toContain('realtimeModelResponseLine');
       expect(markup).not.toContain('realtimeModelMismatchBadge');
       expect(markup).not.toContain('Model mismatch');
+    });
+  });
+
+  describe('Fast badge', () => {
+    it('shows a Fast badge for Fast rows', () => {
+      const markup = renderPanel(
+        baseRow({
+          model: 'gpt-6-astra-fast',
+          requestedModel: 'gpt-6-astra-fast',
+          resolvedModel: 'gpt-6-astra-fast',
+          isFast: true,
+        })
+      );
+
+      expect(markup).toContain('realtimeFastBadge');
+      expect(markup).toContain('>Fast</span>');
+      expect(markup).toContain('title="Fast Mode hint"');
+    });
+
+    it('does not show a Fast badge for normal rows', () => {
+      const markup = renderPanel(
+        baseRow({
+          model: 'gpt-6-astra',
+          requestedModel: 'gpt-6-astra',
+          resolvedModel: 'gpt-6-astra',
+          isFast: false,
+        })
+      );
+
+      expect(markup).not.toContain('realtimeFastBadge');
+      expect(markup).not.toContain('>Fast</span>');
+    });
+
+    it('does not show a Fast badge when isFast is not set', () => {
+      const markup = renderPanel(
+        baseRow({
+          model: 'gpt-6-astra',
+          requestedModel: 'gpt-6-astra',
+          resolvedModel: 'gpt-6-astra',
+        })
+      );
+
+      expect(markup).not.toContain('realtimeFastBadge');
     });
   });
 

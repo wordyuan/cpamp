@@ -3269,6 +3269,8 @@
     "reasoning_service_short": "推理/服务",
     "realtime_reasoning_label": "思考",
     "realtime_service_label": "服务",
+    "realtime_fast_badge": "Fast",
+    "realtime_fast_badge_hint": "Fast 模式：服务等级为 priority，或模型别名为 -fast",
     "service_tier": "服务等级",
     "service_tier_short": "等级",
     "request_service_tier_short": "请求等级",

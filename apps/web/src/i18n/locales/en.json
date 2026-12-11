@@ -3274,6 +3274,8 @@
     "reasoning_service_short": "Reasoning / Tier",
     "realtime_reasoning_label": "Reasoning",
     "realtime_service_label": "Service",
+    "realtime_fast_badge": "Fast",
+    "realtime_fast_badge_hint": "Fast Mode: service tier priority or a -fast model alias",
     "service_tier": "Service Tier",
     "service_tier_short": "Tier",
     "request_service_tier_short": "Requested tier",

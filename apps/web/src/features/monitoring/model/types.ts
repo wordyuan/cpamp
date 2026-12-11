@@ -213,6 +213,7 @@ export type MonitoringEventRow = {
   serviceTier?: string;
   requestServiceTier?: string;
   responseServiceTier?: string;
+  isFast?: boolean;
   executorType?: string;
   failStatusCode?: number | null;
   failSummary?: string;

@@ -183,6 +183,40 @@ describe('buildEventRows', () => {
     expect(row.searchText).toContain('medium');
   });
 
+  it('marks priority service tier rows as Fast and searchable by fast', () => {
+    const [row] = buildRows({
+      service_tier: 'priority',
+      request_service_tier: 'priority',
+      response_service_tier: 'default',
+    });
+
+    expect(row.isFast).toBe(true);
+    expect(row.searchText).toContain('fast');
+  });
+
+  it('marks -fast model rows as Fast even with an auto service tier', () => {
+    const [row] = buildRows({
+      __requestedModel: 'gpt-6-astra-fast',
+      service_tier: 'auto',
+      request_service_tier: 'auto',
+      response_service_tier: 'default',
+    });
+
+    expect(row.isFast).toBe(true);
+    expect(row.searchText).toContain('fast');
+  });
+
+  it('does not mark auto service tier rows with a normal model as Fast', () => {
+    const [row] = buildRows({
+      service_tier: 'auto',
+      request_service_tier: 'auto',
+      response_service_tier: 'default',
+    });
+
+    expect(row.isFast).toBe(false);
+    expect(row.searchText).not.toContain('fast');
+  });
+
   it('uses the analytics model as primary identity while keeping requested and resolved models searchable', () => {
     const [row] = buildRows({
       __modelName: 'deepseek-v4-flash',

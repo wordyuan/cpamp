@@ -1204,6 +1204,14 @@ export function RealtimeEventsPanel({
                       <span className={`${styles.monoCell} ${styles.realtimeModelText}`}>
                         {requestedModel}
                       </span>
+                      {row.isFast ? (
+                        <span
+                          className={styles.realtimeFastBadge}
+                          title={t('monitoring.realtime_fast_badge_hint')}
+                        >
+                          {t('monitoring.realtime_fast_badge')}
+                        </span>
+                      ) : null}
                       {showResolvedModel ? (
                         <small className={`${styles.monoCell} ${styles.realtimeModelRoutedText}`}>
                           {`→ ${resolvedModel}`}
