@@ -3,6 +3,7 @@ import type {
   MonitoringAnalyticsApiKeyStatRow,
   MonitoringAnalyticsApiKeyTimelinePoint,
   MonitoringAnalyticsChannelShareRow,
+  MonitoringAnalyticsClientIPStatRow,
   MonitoringAnalyticsCoverage,
   MonitoringAnalyticsCredentialStatRow,
   MonitoringAnalyticsCredentialTimelinePoint,
@@ -54,6 +55,7 @@ export type UsageAnalyticsTab =
   | 'trends'
   | 'models'
   | 'apiKeys'
+  | 'clientIPs'
   | 'credentials'
   | 'heatmap';
 export type UsageAnalyticsTimeRange = '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom';
@@ -183,6 +185,7 @@ export type UsageRankRow = {
   model?: string;
   apiKeyHash?: string;
   apiKeyCopyValue?: string;
+  clientIp?: string;
   provider?: string;
   authFile?: string;
   authIndex?: string;
@@ -501,6 +504,7 @@ export const USAGE_ANALYTICS_TABS: UsageAnalyticsTab[] = [
   'trends',
   'models',
   'apiKeys',
+  'clientIPs',
   'credentials',
   'heatmap',
 ];
@@ -837,6 +841,9 @@ export const buildUsageAnalyticsInclude = (
       break;
     case 'apiKeys':
       include.api_key_stats = true;
+      break;
+    case 'clientIPs':
+      include.client_ip_stats = true;
       break;
     case 'credentials':
       include.credential_stats = true;
@@ -1640,6 +1647,58 @@ export const buildApiKeyRows = (
               ? toNumber(row.total_tokens) / totalTokens
               : 0,
         contexts: buildApiKeyContextRows(row.contexts),
+        models: buildModelSpendRows(row.models),
+      };
+    })
+    .sort(
+      (left, right) =>
+        right.estimatedCost - left.estimatedCost ||
+        right.requestCount - left.requestCount ||
+        left.label.localeCompare(right.label)
+    );
+};
+
+export const buildClientIPRows = (
+  rows: MonitoringAnalyticsClientIPStatRow[] = [],
+  summary?: UsageSummaryMetrics,
+  keyword = ''
+): UsageRankRow[] => {
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const totalCost = summary?.estimatedCost ?? rows.reduce((sum, row) => sum + rowTotalCost(row), 0);
+  const totalTokens =
+    summary?.totalTokens ?? rows.reduce((sum, row) => sum + toNumber(row.total_tokens), 0);
+  return rows
+    .filter((row) => {
+      if (!normalizedKeyword) return true;
+      return (row.client_ip || '').toLowerCase().includes(normalizedKeyword);
+    })
+    .map((row) => {
+      const clientIp = row.client_ip || '';
+      return {
+        // Empty client_ip is the "unknown" bucket; the page renders it with
+        // the translated unknown label instead of this id.
+        id: clientIp || '__unknown__',
+        label: clientIp,
+        clientIp,
+        requestCount: toNumber(row.calls),
+        successCount: toNumber(row.success_calls),
+        failureCount: toNumber(row.failure_calls),
+        successRate: toNumber(row.success_rate),
+        totalTokens: toNumber(row.total_tokens),
+        inputTokens: toNumber(row.input_tokens),
+        outputTokens: toNumber(row.output_tokens),
+        cachedTokens: toNumber(row.cached_tokens),
+        cacheReadTokens: toNumber(row.cache_read_tokens),
+        cacheCreationTokens: toNumber(row.cache_creation_tokens),
+        estimatedCost: rowTotalCost(row),
+        averageLatencyMs: row.average_latency_ms ?? null,
+        lastSeenMs: row.last_seen_ms,
+        share:
+          totalCost > 0
+            ? rowTotalCost(row) / totalCost
+            : totalTokens > 0
+              ? toNumber(row.total_tokens) / totalTokens
+              : 0,
         models: buildModelSpendRows(row.models),
       };
     })
@@ -2777,7 +2836,8 @@ export const adaptUsageAnalyticsData = (
   keyword = '',
   apiKeyDisplayMap?: UsageApiKeyDisplayMap,
   credentialDisplayContext?: UsageCredentialDisplayContext,
-  timelineBounds?: UsageAnalyticsRangeBounds | null
+  timelineBounds?: UsageAnalyticsRangeBounds | null,
+  clientIpKeyword = ''
 ) => {
   const summary = buildUsageSummary(data?.summary);
   const mappedTimeline = buildUsageTimeline(data?.timeline ?? [], granularity);
@@ -2791,6 +2851,7 @@ export const adaptUsageAnalyticsData = (
   );
   const modelRows = buildModelRows(data?.model_stats ?? [], summary);
   const apiKeyRows = buildApiKeyRows(data?.api_key_stats ?? [], summary, keyword, apiKeyDisplayMap);
+  const clientIPRows = buildClientIPRows(data?.client_ip_stats ?? [], summary, clientIpKeyword);
   const credentialRows = buildCredentialRows(
     data?.credential_stats ?? [],
     summary,
@@ -2811,6 +2872,7 @@ export const adaptUsageAnalyticsData = (
     credentialTimeline,
     modelRows,
     apiKeyRows,
+    clientIPRows,
     credentialRows,
     providerRows,
     heatmap: buildUsageHeatmap(data?.heatmap ?? [], apiKeyDisplayMap),
@@ -3039,6 +3101,7 @@ export const buildMonitoringDetailUrl = (
   > & {
     projectId?: string;
     requestType?: string;
+    clientIp?: string;
   }
 ) => {
   const params = new URLSearchParams();
@@ -3056,6 +3119,10 @@ export const buildMonitoringDetailUrl = (
   }
   if (apiKeyHash) {
     params.set('api_key_hash', apiKeyHash);
+  }
+  if (filters.clientIp !== undefined) {
+    // Empty string is meaningful here: it selects the unknown-IP bucket.
+    params.set('client_ip', filters.clientIp);
   }
   if (isActiveSelectValue(provider)) {
     params.set('provider', normalizeLowerSelectValue(provider));

@@ -32,6 +32,7 @@ import {
   IconDollarSign,
   IconExternalLink,
   IconFileText,
+  IconGlobe,
   IconInbox,
   IconKey,
   IconModelCluster,
@@ -2608,6 +2609,20 @@ function UsageAnalyticsPageInner() {
         )
       : `/monitoring?api_key_hash=${encodeURIComponent(apiKeyHash)}`;
   };
+  const buildClientIPMonitoringUrl = (value: string | null | undefined) => {
+    // An empty string selects the unknown-IP bucket; only null/undefined
+    // means "no IP selected".
+    if (value === null || value === undefined) return '';
+    return usage.bounds
+      ? buildMonitoringDetailUrl(
+          { bucketMs: usage.bounds.fromMs, bucketEndMs: usage.bounds.toMs },
+          {
+            ...usage.filters,
+            clientIp: value,
+          }
+        )
+      : `/monitoring?client_ip=${encodeURIComponent(value)}`;
+  };
   const buildCredentialMonitoringUrl = (
     row: Pick<UsageRankRow, 'authFile' | 'projectId'> | null | undefined,
     status?: UsageAnalyticsStatus
@@ -2717,6 +2732,16 @@ function UsageAnalyticsPageInner() {
         });
   const visibleModelRows = showAllModels ? usage.modelRows : usage.modelRows.slice(0, rankRowLimit);
   const visibleApiKeyRows = usage.apiKeyRows.slice(0, rankRowLimit);
+  const visibleClientIPRows = usage.clientIPRows.slice(0, rankRowLimit);
+  const clientIPRankContext =
+    usage.clientIPRows.length > rankRowLimit
+      ? t('usage_analytics.client_ip_rank_context_top', {
+          limit: rankRowLimit,
+          total: usage.clientIPRows.length,
+        })
+      : t('usage_analytics.client_ip_rank_context_total', {
+          total: usage.clientIPRows.length,
+        });
   const visibleCredentialRows = usage.credentialRows.slice(0, credentialRankRowLimit);
   const selectedModelKeyDistribution = useMemo(
     () =>
@@ -2849,6 +2874,23 @@ function UsageAnalyticsPageInner() {
       usage.credentialRows.length,
       usage.summary,
     ]
+  );
+  const clientIPSummaryCards = useMemo(
+    () =>
+      buildUsageEntitySummaryCards({
+        activeAccent: 'teal',
+        activeCount: usage.clientIPRows.length,
+        activeIcon: 'clientIP',
+        activeLabel: t('usage_analytics.active_client_ips'),
+        activeMeta: t('usage_analytics.client_ip_rank_context_total', {
+          total: usage.clientIPRows.length,
+        }),
+        locale: i18n.language,
+        pricingUnavailable,
+        summary: usage.summary,
+        t,
+      }),
+    [i18n.language, pricingUnavailable, t, usage.clientIPRows.length, usage.summary]
   );
   const heatmapSummaryCards = useMemo(
     () =>
@@ -3507,6 +3549,57 @@ function UsageAnalyticsPageInner() {
         </>
       ) : null}
 
+      {usage.activeTab === 'clientIPs' ? (
+        <>
+          <UsageSummarySection cards={clientIPSummaryCards} />
+          <section className={styles.apiKeyAnalysisGrid}>
+            <div className={styles.tablePanel}>
+              <div className={styles.panelHeader}>
+                <div>
+                  <h2>{t('usage_analytics.client_ip_rank_title')}</h2>
+                  <p>{clientIPRankContext}</p>
+                </div>
+                <div className={styles.apiSearchBar}>
+                  <IconSearch size={16} />
+                  <input
+                    value={usage.clientIpKeyword}
+                    onChange={(event) => usage.setClientIpKeyword(event.target.value)}
+                    placeholder={t('usage_analytics.client_ip_keyword_placeholder')}
+                  />
+                </div>
+              </div>
+              <RankTable
+                rows={visibleClientIPRows}
+                type="clientIP"
+                selectedId={usage.selectedClientIP?.clientIp ?? usage.selectedClientIP?.id}
+                onSelect={(row) => usage.setSelectedClientIp(row.clientIp ?? '')}
+              />
+            </div>
+            {usage.selectedClientIP ? (
+              <DetailPanel
+                row={usage.selectedClientIP}
+                type="clientIP"
+                action={
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const target = buildClientIPMonitoringUrl(
+                        usage.selectedClientIP?.clientIp ?? ''
+                      );
+                      if (target) navigate(target);
+                    }}
+                  >
+                    <IconExternalLink size={14} />
+                    {t('usage_analytics.view_request_details')}
+                  </Button>
+                }
+              />
+            ) : null}
+          </section>
+        </>
+      ) : null}
+
       {usage.activeTab === 'credentials' ? (
         <>
           <UsageSummarySection cards={credentialSummaryCards} />
@@ -3882,7 +3975,7 @@ function RankTable({
   onCopyApiKey,
 }: {
   rows: UsageRankRow[];
-  type: 'model' | 'apiKey' | 'credential';
+  type: 'model' | 'apiKey' | 'clientIP' | 'credential';
   selectedId?: string;
   onSelect: (row: UsageRankRow) => void;
   onCopyApiKey?: (row: UsageRankRow) => void;
@@ -3894,7 +3987,9 @@ function RankTable({
       ? t('usage_analytics.col_model')
       : type === 'apiKey'
         ? t('usage_analytics.col_api_key')
-        : t('usage_analytics.col_credential');
+        : type === 'clientIP'
+          ? t('usage_analytics.col_client_ip')
+          : t('usage_analytics.col_credential');
   return (
     <div className={styles.tableWrap}>
       <table
@@ -3927,7 +4022,13 @@ function RankTable({
         </thead>
         <tbody>
           {rows.map((row, index) => {
-            const active = selectedId === (type === 'apiKey' ? row.apiKeyHash : row.id);
+            const active =
+              selectedId ===
+              (type === 'apiKey'
+                ? row.apiKeyHash
+                : type === 'clientIP'
+                  ? (row.clientIp ?? row.id)
+                  : row.id);
             return (
               <tr
                 key={row.id}
@@ -3941,10 +4042,16 @@ function RankTable({
                       <IconKey size={16} />
                     ) : type === 'credential' ? (
                       <IconFileText size={16} />
+                    ) : type === 'clientIP' ? (
+                      <IconGlobe size={16} />
                     ) : (
                       <IconModelCluster size={16} />
                     )}
-                    {type === 'apiKey' ? getApiKeyRowDisplayLabel(row) : row.label}
+                    {type === 'apiKey'
+                      ? getApiKeyRowDisplayLabel(row)
+                      : type === 'clientIP' && !row.clientIp
+                        ? t('usage_analytics.client_ip_unknown')
+                        : row.label}
                     {type === 'apiKey' && row.apiKeyCopyValue && onCopyApiKey ? (
                       <button
                         type="button"
@@ -4008,7 +4115,7 @@ function DetailPanel({
 }: {
   className?: string;
   row: UsageRankRow;
-  type: 'model' | 'apiKey' | 'credential';
+  type: 'model' | 'apiKey' | 'clientIP' | 'credential';
   action?: ReactNode;
   keyDistribution?: UsageModelKeyDistributionRow[];
 }) {
@@ -4019,14 +4126,18 @@ function DetailPanel({
       ? t('usage_analytics.model_detail_title', { model: row.label })
       : type === 'apiKey'
         ? t('usage_analytics.api_key_detail_title', { key: row.label })
-        : t('usage_analytics.credential_detail_title', { credential: row.label });
+        : type === 'clientIP'
+          ? t('usage_analytics.client_ip_detail_title', {
+              ip: row.clientIp || t('usage_analytics.client_ip_unknown'),
+            })
+          : t('usage_analytics.credential_detail_title', { credential: row.label });
   return (
     <div className={`${styles.detailPanel} ${className}`}>
       <div className={styles.panelHeader}>
         <h2>{title}</h2>
         {action}
       </div>
-      {type === 'model' ? (
+      {type === 'model' || type === 'clientIP' ? (
         // Unit economics + health only: absolute volumes already live in the rank table row.
         <div className={styles.detailMetrics}>
           <div>
@@ -4066,7 +4177,7 @@ function DetailPanel({
         </div>
       ) : type === 'apiKey' ? (
         <ApiKeyContextTable locale={i18n.language} rows={row.contexts ?? []} />
-      ) : (
+      ) : type === 'credential' ? (
         <>
           <div className={styles.entityIdentityGrid}>
             {[
@@ -4091,7 +4202,7 @@ function DetailPanel({
             })}
           />
         </>
-      )}
+      ) : null}
       {type === 'model' && keyDistribution && keyDistribution.length > 0 ? (
         <div className={styles.modelDistribution}>
           <h3>{t('usage_analytics.model_caller_distribution')}</h3>
@@ -4110,7 +4221,9 @@ function DetailPanel({
           </div>
         </div>
       ) : null}
-      {(type === 'apiKey' || type === 'credential') && row.models && row.models.length > 0 ? (
+      {(type === 'apiKey' || type === 'credential' || type === 'clientIP') &&
+      row.models &&
+      row.models.length > 0 ? (
         <div className={styles.modelDistribution}>
           <h3>{t('usage_analytics.related_model_distribution')}</h3>
           <div>

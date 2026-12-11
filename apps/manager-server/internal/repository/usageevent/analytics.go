@@ -46,6 +46,7 @@ type AnalyticsFilter struct {
 	AuthFiles        []string
 	AuthIndices      []string
 	APIKeyHashes     []string
+	ClientIPs        []string
 	SourceHashes     []string
 	ProjectIDs       []string
 	RequestTypes     []string
@@ -77,6 +78,7 @@ type FilterOptionValues struct {
 	AuthFiles        []string
 	ProjectIDs       []string
 	RequestTypes     []string
+	ClientIPs        []string
 	HeaderErrorKinds []string
 	HeaderErrorCodes []string
 	HeaderQuotaPlans []string
@@ -86,6 +88,7 @@ type FilterOptionValues struct {
 type FilterSelectorValues struct {
 	Models           []string
 	APIKeyHashes     []string
+	ClientIPs        []string
 	Providers        []string
 	AuthFiles        []string
 	Accounts         []string
@@ -404,6 +407,31 @@ type APIKeyModelStat struct {
 	LastSeenMS            int64
 	AvgLatencyMS          sql.NullFloat64
 	LatencySamples        int64
+}
+
+// ClientIPModelStat aggregates per-client-IP totals. ClientIP is the
+// coalesced client_ip value: empty means the source did not report an IP
+// ("unknown" bucket), never a real address.
+type ClientIPModelStat struct {
+	usage.LongContextTokens
+	usage.PricingBand
+	ClientIP            string
+	Model               string
+	BillingModel        string
+	ServiceTier         string
+	Calls               int64
+	SuccessCalls        int64
+	FailureCalls        int64
+	InputTokens         int64
+	OutputTokens        int64
+	ReasoningTokens     int64
+	CachedTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	TotalTokens         int64
+	LastSeenMS          int64
+	AvgLatencyMS        sql.NullFloat64
+	LatencySamples      int64
 }
 
 type TaskBucketSummary struct {
@@ -1108,6 +1136,10 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
+	clientIPs, err := r.distinctFilterValues(ctx, filter, "coalesce(client_ip, '')")
+	if err != nil {
+		return FilterOptionValues{}, err
+	}
 	headerErrorKinds, err := r.distinctFilterValues(ctx, filter, "coalesce(header_error_kind, '')")
 	if err != nil {
 		return FilterOptionValues{}, err
@@ -1129,6 +1161,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 		AuthFiles:        authFiles,
 		ProjectIDs:       projectIDs,
 		RequestTypes:     requestTypes,
+		ClientIPs:        clientIPs,
 		HeaderErrorKinds: headerErrorKinds,
 		HeaderErrorCodes: headerErrorCodes,
 		HeaderQuotaPlans: headerQuotaPlans,
@@ -1157,6 +1190,10 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 		apiKeyHashes = append(apiKeyHashes, apiKeyHash)
 	}
 	sort.Strings(apiKeyHashes)
+	clientIPs, err := r.distinctFilterValues(ctx, filter, "coalesce(client_ip, '')")
+	if err != nil {
+		return FilterSelectorValues{}, err
+	}
 	providers, err := r.distinctFilterValues(ctx, filter, "coalesce(nullif(auth_provider_snapshot, ''), nullif(provider, ''), '')")
 	if err != nil {
 		return FilterSelectorValues{}, err
@@ -1184,6 +1221,7 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 	return FilterSelectorValues{
 		Models:           models,
 		APIKeyHashes:     apiKeyHashes,
+		ClientIPs:        clientIPs,
 		Providers:        providers,
 		AuthFiles:        authFiles,
 		Accounts:         accounts,
@@ -2581,6 +2619,78 @@ order by max(timestamp_ms) desc, count(*) desc`, args...)
 	return stats, rows.Err()
 }
 
+func (r *repository) ClientIPModelStatsWithFilter(ctx context.Context, filter AnalyticsFilter) ([]ClientIPModelStat, error) {
+	where, args := analyticsWhere(filter)
+	rows, err := r.db.QueryContext(ctx, pricingBandedUsageEventsCTE+`
+select
+	coalesce(client_ip, ''),
+	analytics_model_value as model,
+	billing_model_value as billing_model,
+	pricing_model_value,
+	context_threshold_tokens_value,
+	coalesce(service_tier, '') as service_tier,
+	count(*),
+	sum(case when failed = 0 then 1 else 0 end),
+	sum(case when failed = 1 then 1 else 0 end),
+		coalesce(sum(`+normalizedInputExpr+`), 0),
+	coalesce(sum(output_tokens), 0),
+	coalesce(sum(reasoning_tokens), 0),
+	coalesce(sum(`+compatCachedExpr+`), 0),
+	coalesce(sum(cache_read_tokens), 0),
+	coalesce(sum(cache_creation_tokens), 0),
+	coalesce(sum(`+longInputExpr+`), 0),
+	coalesce(sum(`+longOutputExpr+`), 0),
+	coalesce(sum(`+longCachedExpr+`), 0),
+	coalesce(sum(`+longCacheReadExpr+`), 0),
+	coalesce(sum(`+longCacheCreationExpr+`), 0),
+	coalesce(sum(total_tokens), 0),
+	max(timestamp_ms),
+	avg(nullif(latency_ms, 0)),
+	count(nullif(latency_ms, 0))
+from banded_usage_events `+where+`
+group by coalesce(client_ip, ''), analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, '')
+order by max(timestamp_ms) desc, count(*) desc`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := make([]ClientIPModelStat, 0)
+	for rows.Next() {
+		var stat ClientIPModelStat
+		if err := rows.Scan(
+			&stat.ClientIP,
+			&stat.Model,
+			&stat.BillingModel,
+			&stat.PricingModel,
+			&stat.ContextThresholdTokens,
+			&stat.ServiceTier,
+			&stat.Calls,
+			&stat.SuccessCalls,
+			&stat.FailureCalls,
+			&stat.InputTokens,
+			&stat.OutputTokens,
+			&stat.ReasoningTokens,
+			&stat.CachedTokens,
+			&stat.CacheReadTokens,
+			&stat.CacheCreationTokens,
+			&stat.LongInputTokens,
+			&stat.LongOutputTokens,
+			&stat.LongCachedTokens,
+			&stat.LongCacheReadTokens,
+			&stat.LongCacheCreationTokens,
+			&stat.TotalTokens,
+			&stat.LastSeenMS,
+			&stat.AvgLatencyMS,
+			&stat.LatencySamples,
+		); err != nil {
+			return nil, err
+		}
+		stats = append(stats, stat)
+	}
+	return stats, rows.Err()
+}
+
 func (r *repository) TaskBucketsWithFilter(ctx context.Context, filter AnalyticsFilter) ([]TaskBucket, error) {
 	where, args := analyticsWhere(filter)
 	rows, err := r.db.QueryContext(ctx, `select
@@ -3196,6 +3306,7 @@ func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	addInCondition("auth_file_snapshot", filter.AuthFiles)
 	addInCondition("auth_index", filter.AuthIndices)
 	addInCondition("api_key_hash", filter.APIKeyHashes)
+	addClientIPCondition(filter.ClientIPs, &conditions, &args)
 	addInCondition("source_hash", filter.SourceHashes)
 	addInCondition(usageidentity.SQLProjectIDSnapshotExpression(""), filter.ProjectIDs)
 	addInCondition("executor_type", filter.RequestTypes)
@@ -3231,6 +3342,37 @@ func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	}
 
 	return "where " + strings.Join(conditions, " and "), args
+}
+
+func addClientIPCondition(values []string, conditions *[]string, args *[]any) {
+	// An empty filter value selects the "unknown" bucket (rows whose source
+	// did not report a client_ip). normalizeFilterValues drops empty strings,
+	// so detect it before normalizing and OR it with the IN list.
+	includesUnknown := false
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			includesUnknown = true
+			break
+		}
+	}
+	normalized := normalizeFilterValues(values)
+	parts := make([]string, 0, 2)
+	if len(normalized) > 0 {
+		encoded := encodeJSONFilterValues(normalized)
+		parts = append(parts, "coalesce(client_ip, '') in (select value from json_each(?))")
+		*args = append(*args, encoded)
+	}
+	if includesUnknown {
+		parts = append(parts, "coalesce(client_ip, '') = ''")
+	}
+	if len(parts) == 0 {
+		return
+	}
+	if len(parts) == 1 {
+		*conditions = append(*conditions, parts[0])
+		return
+	}
+	*conditions = append(*conditions, "("+strings.Join(parts, " or ")+")")
 }
 
 func addProviderCondition(values []string, conditions *[]string, args *[]any) {

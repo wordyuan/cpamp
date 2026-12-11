@@ -387,6 +387,9 @@ export interface MonitoringScopeFilters {
   model?: string;
   channel?: string;
   apiKeyHash?: string;
+  // Empty string selects the unknown-IP bucket (rows with no client_ip);
+  // undefined means "no client IP filter".
+  clientIp?: string;
   status?: 'all' | 'success' | 'failed';
   minLatencyMs?: number;
   cacheStatus?: string;

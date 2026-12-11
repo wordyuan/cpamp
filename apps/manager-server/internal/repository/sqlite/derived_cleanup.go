@@ -127,6 +127,7 @@ var derivedIndexStatements = []struct {
 	tableName string
 	sql       string
 }{
+	{"idx_usage_events_client_ip_timestamp", "usage_events", `create index if not exists idx_usage_events_client_ip_timestamp on usage_events(client_ip, timestamp_ms desc)`},
 	{"idx_usage_events_timestamp", "usage_events", `create index if not exists idx_usage_events_timestamp on usage_events(timestamp_ms)`},
 	{"idx_usage_events_ts_latency_ttft_cover", "usage_events", `create index if not exists idx_usage_events_ts_latency_ttft_cover on usage_events(timestamp_ms, latency_ms, ttft_ms)`},
 	{"idx_usage_events_request_id", "usage_events", `create index if not exists idx_usage_events_request_id on usage_events(request_id)`},

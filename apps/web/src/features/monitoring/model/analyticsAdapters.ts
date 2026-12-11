@@ -342,6 +342,9 @@ export const buildAnalyticsFilters = (
   if (isActiveFilterValue(scopeFilters.apiKeyHash)) {
     filters.api_key_hashes = [scopeFilters.apiKeyHash!.trim().toLowerCase()];
   }
+  if (scopeFilters.clientIp !== undefined) {
+    filters.client_ips = [scopeFilters.clientIp];
+  }
   if (isActiveFilterValue(scopeFilters.authFile)) {
     filters.auth_files = [scopeFilters.authFile!.trim()];
   }

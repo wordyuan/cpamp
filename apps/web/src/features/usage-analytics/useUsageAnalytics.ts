@@ -115,6 +115,8 @@ export function useUsageAnalytics() {
   const [selectedModelId, setSelectedModelId] = useState('');
   const [selectedApiKeyHash, setSelectedApiKeyHash] = useState('');
   const [selectedCredentialId, setSelectedCredentialId] = useState('');
+  const [selectedClientIp, setSelectedClientIp] = useState<string | null>(null);
+  const [clientIpKeyword, setClientIpKeyword] = useState('');
   const [trendMetric, setTrendMetric] = useState<UsageTrendMetricKey>('requestCount');
   const [matrixDimension, setMatrixDimension] = useState<UsageMatrixDimension>('apiKeyModel');
   const [matrixMetric, setMatrixMetric] = useState<UsageMatrixMetricKey>('requestCount');
@@ -369,11 +371,13 @@ export function useUsageAnalytics() {
         filters.apiKeyKeyword,
         apiKeyDisplayMap,
         credentialDisplayContext,
-        timelineBounds
+        timelineBounds,
+        clientIpKeyword
       ),
     [
       analyticsData,
       apiKeyDisplayMap,
+      clientIpKeyword,
       credentialDisplayContext,
       filters.apiKeyKeyword,
       timelineBounds,
@@ -496,6 +500,12 @@ export function useUsageAnalytics() {
   const selectedCredential =
     adapted.credentialRows.find((row) => row.id === selectedCredentialId) ??
     adapted.credentialRows[0] ??
+    null;
+  const selectedClientIP =
+    (selectedClientIp !== null
+      ? adapted.clientIPRows.find((row) => (row.clientIp ?? '') === selectedClientIp)
+      : undefined) ??
+    adapted.clientIPRows[0] ??
     null;
 
   const modelTrendSeries = useMemo(
@@ -818,6 +828,9 @@ export function useUsageAnalytics() {
     timeline: adapted.timeline,
     modelRows: adapted.modelRows,
     apiKeyRows: adapted.apiKeyRows,
+    clientIPRows: adapted.clientIPRows,
+    clientIpKeyword,
+    setClientIpKeyword,
     credentialRows: adapted.credentialRows,
     allCredentialRows: adapted.credentialRows,
     providerRows: adapted.providerRows,
@@ -869,5 +882,7 @@ export function useUsageAnalytics() {
     setSelectedApiKeyHash: selectApiKeyHash,
     selectedCredential,
     setSelectedCredentialId,
+    selectedClientIP,
+    setSelectedClientIp,
   };
 }

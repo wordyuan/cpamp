@@ -137,6 +137,12 @@ export const buildRealtimeSourceDisplay = (
         ]
       : [];
   const requestMetadataTitle = requestMetadata.filter(hasReadableRealtimeValue).join('\n');
+  // Visible on its own line in the realtime table (full mode only), so the
+  // client IP is not hidden behind the collapsed request-metadata details.
+  const clientIpLine =
+    accountDisplayMode === 'full' && hasReadableRealtimeValue(clientIp)
+      ? `${t('monitoring.client_ip')}: ${clientIp}`
+      : '';
   const title = Array.from(
     new Set(
       [
@@ -158,5 +164,6 @@ export const buildRealtimeSourceDisplay = (
     meta,
     title,
     requestMetadataTitle,
+    clientIpLine,
   };
 };

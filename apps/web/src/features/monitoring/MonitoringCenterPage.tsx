@@ -239,6 +239,8 @@ export function MonitoringCenterPage() {
         requestType: params.get('request_type')?.trim() || '',
         minLatencyMs: Number.isFinite(minLatencyMs) && minLatencyMs > 0 ? minLatencyMs : undefined,
         cacheStatus: params.get('cache_status')?.trim() || '',
+        // params.has matters: ?client_ip= (empty) selects the unknown-IP bucket.
+        clientIp: params.has('client_ip') ? (params.get('client_ip')?.trim() ?? '') : undefined,
       };
     })()
   );
@@ -329,6 +331,9 @@ export function MonitoringCenterPage() {
   );
   const [drilldownCacheStatus, setDrilldownCacheStatus] = useState(
     () => initialMonitoringDrilldownFilters.current.cacheStatus
+  );
+  const [drilldownClientIp] = useState(
+    () => initialMonitoringDrilldownFilters.current.clientIp
   );
   const [expandedAccounts, setExpandedAccounts] = useState<Record<string, boolean>>({});
   const [expandedApiKeys, setExpandedApiKeys] = useState<Record<string, boolean>>({});
@@ -478,6 +483,7 @@ export function MonitoringCenterPage() {
       model: selectedModel,
       channel: selectedChannel,
       apiKeyHash: selectedApiKeyHash,
+      clientIp: drilldownClientIp,
       headerTraceId: selectedHeaderTraceId,
       status: selectedStatus,
     }),
@@ -485,6 +491,7 @@ export function MonitoringCenterPage() {
       drilldownAuthFile,
       drilldownAuthIndex,
       drilldownCacheStatus,
+      drilldownClientIp,
       drilldownMinLatencyMs,
       drilldownProjectId,
       drilldownRequestType,

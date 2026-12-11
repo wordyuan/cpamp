@@ -20,6 +20,7 @@ export type UsageSummaryCardIcon =
   | 'anomaly'
   | 'cache'
   | 'calls'
+  | 'clientIP'
   | 'cost'
   | 'credential'
   | 'failure'

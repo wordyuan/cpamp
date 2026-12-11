@@ -233,6 +233,26 @@ const createUsageState = (overrides: Record<string, unknown> = {}) => {
       }),
     ],
   });
+  const clientIPRow = createRankRow({
+    id: '203.0.113.1',
+    label: '203.0.113.1',
+    clientIp: '203.0.113.1',
+    model: undefined,
+    models: [
+      createRankRow({
+        id: 'gpt-4o',
+        label: 'gpt-4o',
+        model: 'gpt-4o',
+        share: 1,
+      }),
+    ],
+  });
+  const unknownClientIPRow = createRankRow({
+    id: '__unknown__',
+    label: '',
+    clientIp: '',
+    model: undefined,
+  });
 
   return {
     filters: USAGE_ANALYTICS_DEFAULT_FILTERS,
@@ -271,6 +291,9 @@ const createUsageState = (overrides: Record<string, unknown> = {}) => {
     timeline: [point],
     modelRows: [modelRow],
     apiKeyRows: [apiKeyRow],
+    clientIPRows: [clientIPRow, unknownClientIPRow],
+    clientIpKeyword: '',
+    setClientIpKeyword: vi.fn(),
     credentialRows: [credentialRow],
     allCredentialRows: [credentialRow],
     providerRows: [
@@ -539,6 +562,8 @@ const createUsageState = (overrides: Record<string, unknown> = {}) => {
     setSelectedApiKeyHash: vi.fn(),
     selectedCredential: credentialRow,
     setSelectedCredentialId: vi.fn(),
+    selectedClientIP: clientIPRow,
+    setSelectedClientIp: vi.fn(),
     ...overrides,
   };
 };
@@ -1092,6 +1117,32 @@ describe('UsageAnalyticsPage', () => {
       apiKeyHash: 'abcdef1234567890',
     });
     expect(usageState.setActiveTab).toHaveBeenCalledWith('heatmap');
+  });
+
+  it('renders the Client IP tab with per-IP ranking and monitoring drilldown', () => {
+    const usageState = createUsageState({ activeTab: 'clientIPs' });
+    mocks.usageState = usageState;
+    const renderer = renderPage();
+    const text = getText(renderer.root);
+
+    expect(text).toContain('usage_analytics.tab_clientIPs');
+    expect(text).toContain('usage_analytics.active_client_ips');
+    expect(text).toContain('usage_analytics.client_ip_rank_title');
+    expect(text).toContain('usage_analytics.col_client_ip');
+    expect(text).toContain('203.0.113.1');
+    expect(text).toContain('usage_analytics.client_ip_unknown');
+    expect(text).toContain('usage_analytics.client_ip_detail_title');
+    expect(text).toContain('usage_analytics.related_model_distribution');
+    expect(text).toContain('usage_analytics.average_tokens_per_request');
+
+    const drilldownButtons = renderer.root
+      .findAllByType('button')
+      .filter((node) => getText(node) === 'usage_analytics.view_request_details');
+    expect(drilldownButtons.length).toBeGreaterThan(0);
+    clickHostButton(drilldownButtons[0]);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      '/monitoring?from_ms=1780000000000&to_ms=1780003600000&client_ip=203.0.113.1'
+    );
   });
 
   it('caps API key ranking at the shared limit and exposes the filtered total', () => {

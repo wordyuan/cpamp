@@ -253,6 +253,17 @@ describe('buildAnalyticsFilters', () => {
     });
   });
 
+  it('maps a client IP scope filter into an exact backend client_ips filter', () => {
+    expect(buildAnalyticsFilters({ clientIp: '203.0.113.1' }, new Map(), [])).toEqual({
+      client_ips: ['203.0.113.1'],
+    });
+    // Empty string is the unknown-IP bucket, not "no filter".
+    expect(buildAnalyticsFilters({ clientIp: '' }, new Map(), [])).toEqual({
+      client_ips: [''],
+    });
+    expect(buildAnalyticsFilters({}, new Map(), [])).not.toHaveProperty('client_ips');
+  });
+
   it('maps account filter tokens into exact backend identity filters', () => {
     expect(
       buildAnalyticsFilters(

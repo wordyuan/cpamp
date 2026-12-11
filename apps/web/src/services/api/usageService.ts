@@ -1021,6 +1021,7 @@ export interface MonitoringAnalyticsFilters {
   auth_files?: string[];
   auth_indices?: string[];
   api_key_hashes?: string[];
+  client_ips?: string[];
   source_hashes?: string[];
   project_ids?: string[];
   request_types?: string[];
@@ -1063,6 +1064,7 @@ export interface MonitoringAnalyticsInclude {
   credential_timeline?: boolean;
   api_key_timeline?: boolean;
   api_key_stats?: boolean;
+  client_ip_stats?: boolean;
   filter_options?: boolean;
   filter_selectors?: boolean;
   heatmap?: boolean;
@@ -1809,6 +1811,25 @@ export interface MonitoringAnalyticsApiKeyTimelinePoint {
   failure_rate?: number;
 }
 
+export interface MonitoringAnalyticsClientIPStatRow {
+  client_ip: string;
+  calls: number;
+  success_calls: number;
+  failure_calls: number;
+  success_rate: number;
+  input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cached_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  total_tokens: number;
+  cost: number;
+  average_latency_ms: number | null;
+  last_seen_ms: number;
+  models?: MonitoringAnalyticsAccountModelStatRow[];
+}
+
 export interface MonitoringAnalyticsApiKeyStatRow {
   id: string;
   api_key_hash: string;
@@ -1857,10 +1878,12 @@ export interface MonitoringAnalyticsApiKeyContextRow {
 export interface MonitoringAnalyticsFilterOptions {
   account_stats?: MonitoringAnalyticsAccountStatRow[];
   api_key_stats?: MonitoringAnalyticsApiKeyStatRow[];
+  client_ip_stats?: MonitoringAnalyticsClientIPStatRow[];
   channel_share?: MonitoringAnalyticsChannelShareRow[];
   model_stats?: MonitoringAnalyticsModelStat[];
   models?: string[];
   api_key_hashes?: string[];
+  client_ips?: string[];
   providers?: string[];
   auth_files?: string[];
   accounts?: string[];
@@ -2196,6 +2219,7 @@ export interface MonitoringAnalyticsResponse {
   credential_timeline?: MonitoringAnalyticsCredentialTimelinePoint[];
   api_key_timeline?: MonitoringAnalyticsApiKeyTimelinePoint[];
   api_key_stats?: MonitoringAnalyticsApiKeyStatRow[];
+  client_ip_stats?: MonitoringAnalyticsClientIPStatRow[];
   filter_options?: MonitoringAnalyticsFilterOptions;
   task_buckets?: MonitoringAnalyticsTaskBucketRow[];
   recent_failures?: MonitoringAnalyticsRecentFailure[];

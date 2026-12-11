@@ -134,6 +134,7 @@ type Filters struct {
 	AuthFiles        []string `json:"auth_files"`
 	AuthIndices      []string `json:"auth_indices"`
 	APIKeyHashes     []string `json:"api_key_hashes"`
+	ClientIPs        []string `json:"client_ips"`
 	SourceHashes     []string `json:"source_hashes"`
 	ProjectIDs       []string `json:"project_ids"`
 	RequestTypes     []string `json:"request_types"`
@@ -164,6 +165,7 @@ type Include struct {
 	CredentialTimeline bool              `json:"credential_timeline"`
 	APIKeyTimeline     bool              `json:"api_key_timeline"`
 	APIKeyStats        bool              `json:"api_key_stats"`
+	ClientIPStats      bool              `json:"client_ip_stats"`
 	FilterOptions      bool              `json:"filter_options"`
 	FilterSelectors    bool              `json:"filter_selectors"`
 	Heatmap            bool              `json:"heatmap"`
@@ -207,6 +209,7 @@ type Response struct {
 	CredentialTimeline []CredentialTimelinePoint `json:"credential_timeline,omitempty"`
 	APIKeyTimeline     []APIKeyTimelinePoint     `json:"api_key_timeline,omitempty"`
 	APIKeyStats        []APIKeyStatRow           `json:"api_key_stats,omitempty"`
+	ClientIPStats      []ClientIPStatRow         `json:"client_ip_stats,omitempty"`
 	FilterOptions      *FilterOptions            `json:"filter_options,omitempty"`
 	TaskBuckets        []TaskBucketRow           `json:"task_buckets,omitempty"`
 	RecentFailures     []RecentFailure           `json:"recent_failures,omitempty"`
@@ -747,6 +750,25 @@ type AccountModelStatRow struct {
 	LastSeenMS          int64   `json:"last_seen_ms"`
 }
 
+type ClientIPStatRow struct {
+	ClientIP            string                `json:"client_ip"`
+	Calls               int64                 `json:"calls"`
+	SuccessCalls        int64                 `json:"success_calls"`
+	FailureCalls        int64                 `json:"failure_calls"`
+	SuccessRate         float64               `json:"success_rate"`
+	InputTokens         int64                 `json:"input_tokens"`
+	OutputTokens        int64                 `json:"output_tokens"`
+	ReasoningTokens     int64                 `json:"reasoning_tokens"`
+	CachedTokens        int64                 `json:"cached_tokens"`
+	CacheReadTokens     int64                 `json:"cache_read_tokens"`
+	CacheCreationTokens int64                 `json:"cache_creation_tokens"`
+	TotalTokens         int64                 `json:"total_tokens"`
+	Cost                float64               `json:"cost"`
+	AvgLatencyMS        *float64              `json:"average_latency_ms"`
+	LastSeenMS          int64                 `json:"last_seen_ms"`
+	Models              []AccountModelStatRow `json:"models,omitempty"`
+}
+
 type APIKeyStatRow struct {
 	ID                   string                `json:"id"`
 	APIKeyHash           string                `json:"api_key_hash"`
@@ -795,10 +817,12 @@ type APIKeyContextRow struct {
 type FilterOptions struct {
 	AccountStats     []AccountStatRow  `json:"account_stats,omitempty"`
 	APIKeyStats      []APIKeyStatRow   `json:"api_key_stats,omitempty"`
+	ClientIPStats    []ClientIPStatRow `json:"client_ip_stats,omitempty"`
 	ChannelShare     []ChannelShareRow `json:"channel_share,omitempty"`
 	ModelStats       []ModelStat       `json:"model_stats,omitempty"`
 	Models           []string          `json:"models,omitempty"`
 	APIKeyHashes     []string          `json:"api_key_hashes,omitempty"`
+	ClientIPs        []string          `json:"client_ips,omitempty"`
 	Providers        []string          `json:"providers,omitempty"`
 	AuthFiles        []string          `json:"auth_files,omitempty"`
 	Accounts         []string          `json:"accounts,omitempty"`
@@ -1133,6 +1157,7 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 	accountStatsDerived := false
 	var apiKeyStats []store.APIKeyModelStat
 	apiKeyStatsDerived := false
+	var clientIPStats []store.ClientIPModelStat
 	needsChannelStats := req.Include.ChannelShare || req.Include.ProviderStats
 	deriveChannelStatsFromAccounts := needsChannelStats && req.Include.AccountStats
 	needsModelStats := req.Include.Summary || req.Include.ModelShare || req.Include.ModelStats
@@ -1234,6 +1259,16 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		queries.Go(func(queryCtx context.Context) error {
 			var queryErr error
 			apiKeyStats, apiKeyStatsDerived, queryErr = s.apiKeyModelStatsWithSource(queryCtx, filter)
+			return queryErr
+		})
+	}
+
+	// Client IP stats are always queried from raw usage events: hourly and
+	// monitoring-rollup snapshots carry no client_ip dimension.
+	if req.Include.ClientIPStats {
+		queries.Go(func(queryCtx context.Context) error {
+			var queryErr error
+			clientIPStats, queryErr = s.store.ClientIPModelStatsWithFilter(queryCtx, filter)
 			return queryErr
 		})
 	}
@@ -1527,6 +1562,9 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 	if req.Include.APIKeyStats {
 		response.APIKeyStats = buildAPIKeyStats(apiKeyStats, prices)
 	}
+	if req.Include.ClientIPStats {
+		response.ClientIPStats = buildClientIPStats(clientIPStats, prices)
+	}
 	filterOptionsDerived := false
 	if req.Include.FilterSelectors {
 		response.FilterOptions = selectorOptions
@@ -1567,6 +1605,9 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 				}
 				if req.Include.APIKeyStats {
 					options.APIKeyStats = response.APIKeyStats
+				}
+				if req.Include.ClientIPStats {
+					options.ClientIPStats = response.ClientIPStats
 				}
 				if req.Include.ChannelShare {
 					options.ChannelShare = response.ChannelShare
@@ -1692,6 +1733,7 @@ type analyticsCoverageSources struct {
 	Timeline                     bool
 	AccountStats                 bool
 	APIKeyStats                  bool
+	ClientIPStats                bool
 	ChannelStats                 bool
 	FilterOptions                bool
 	PrimaryPricingUnavailable    bool
@@ -1768,7 +1810,8 @@ func buildAnalyticsCoverage(
 		}
 		identityMetricsRequireRaw := ((req.Include.ChannelShare || req.Include.ProviderStats) && !sources.ChannelStats) ||
 			(req.Include.AccountStats && !sources.AccountStats) ||
-			(req.Include.APIKeyStats && !sources.APIKeyStats)
+			(req.Include.APIKeyStats && !sources.APIKeyStats) ||
+			(req.Include.ClientIPStats && !sources.ClientIPStats)
 		if identityMetricsRequireRaw {
 			appendLimitation("identity_metrics_require_raw_events")
 		}
@@ -2312,6 +2355,7 @@ func buildFilter(req Request) store.AnalyticsFilter {
 		AuthFiles:        req.Filters.AuthFiles,
 		AuthIndices:      req.Filters.AuthIndices,
 		APIKeyHashes:     req.Filters.APIKeyHashes,
+		ClientIPs:        req.Filters.ClientIPs,
 		SourceHashes:     req.Filters.SourceHashes,
 		ProjectIDs:       req.Filters.ProjectIDs,
 		RequestTypes:     req.Filters.RequestTypes,
@@ -2408,6 +2452,7 @@ func (s *Service) filterOptionsWithSource(
 		AuthFiles:        optionValues.AuthFiles,
 		ProjectIDs:       optionValues.ProjectIDs,
 		RequestTypes:     optionValues.RequestTypes,
+		ClientIPs:        optionValues.ClientIPs,
 		HeaderErrorKinds: optionValues.HeaderErrorKinds,
 		HeaderErrorCodes: optionValues.HeaderErrorCodes,
 		HeaderQuotaPlans: optionValues.HeaderQuotaPlans,
@@ -2453,6 +2498,7 @@ func (s *Service) filterSelectorsWithSource(ctx context.Context, filter store.An
 	return &FilterOptions{
 		Models:       values.Models,
 		APIKeyHashes: values.APIKeyHashes,
+		ClientIPs:    values.ClientIPs,
 		Providers:    values.Providers,
 		AuthFiles:    values.AuthFiles,
 		Accounts:     values.Accounts,
@@ -4050,6 +4096,76 @@ func buildAPIKeyStats(stats []store.APIKeyModelStat, prices map[string]store.Mod
 	return result
 }
 
+type clientIPStatAccumulator struct {
+	row            ClientIPStatRow
+	models         map[string]*AccountModelStatRow
+	latencySum     float64
+	latencySamples int64
+}
+
+func buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
+	grouped := map[string]*clientIPStatAccumulator{}
+	for _, stat := range stats {
+		entry := grouped[stat.ClientIP]
+		if entry == nil {
+			entry = &clientIPStatAccumulator{
+				row:    ClientIPStatRow{ClientIP: stat.ClientIP},
+				models: map[string]*AccountModelStatRow{},
+			}
+			grouped[stat.ClientIP] = entry
+		}
+		cost := costForClientIPModelStat(stat, prices)
+		addAccountTotals(
+			&entry.row.Calls,
+			&entry.row.SuccessCalls,
+			&entry.row.FailureCalls,
+			&entry.row.InputTokens,
+			&entry.row.OutputTokens,
+			&entry.row.CachedTokens,
+			&entry.row.CacheReadTokens,
+			&entry.row.CacheCreationTokens,
+			&entry.row.TotalTokens,
+			&entry.row.Cost,
+			stat.Calls,
+			stat.SuccessCalls,
+			stat.FailureCalls,
+			stat.InputTokens,
+			stat.OutputTokens,
+			stat.CachedTokens,
+			stat.CacheReadTokens,
+			stat.CacheCreationTokens,
+			stat.TotalTokens,
+			cost,
+		)
+		entry.row.ReasoningTokens += stat.ReasoningTokens
+		if stat.LastSeenMS > entry.row.LastSeenMS {
+			entry.row.LastSeenMS = stat.LastSeenMS
+		}
+		if stat.AvgLatencyMS.Valid && stat.LatencySamples > 0 {
+			entry.latencySum += stat.AvgLatencyMS.Float64 * float64(stat.LatencySamples)
+			entry.latencySamples += stat.LatencySamples
+		}
+		addAccountModelStat(entry.models, stat.Model, stat.BillingModel, stat.Calls, stat.SuccessCalls, stat.FailureCalls, stat.InputTokens, stat.OutputTokens, stat.CachedTokens, stat.CacheReadTokens, stat.CacheCreationTokens, stat.TotalTokens, cost, stat.LastSeenMS)
+	}
+
+	result := make([]ClientIPStatRow, 0, len(grouped))
+	for _, entry := range grouped {
+		entry.row.SuccessRate = ratio(entry.row.SuccessCalls, entry.row.Calls)
+		entry.row.Models = sortedAccountModelStats(entry.models)
+		if entry.latencySamples > 0 {
+			value := entry.latencySum / float64(entry.latencySamples)
+			entry.row.AvgLatencyMS = &value
+		}
+		result = append(result, entry.row)
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		return result[i].LastSeenMS > result[j].LastSeenMS ||
+			(result[i].LastSeenMS == result[j].LastSeenMS && result[i].Calls > result[j].Calls) ||
+			(result[i].LastSeenMS == result[j].LastSeenMS && result[i].Calls == result[j].Calls && result[i].Cost > result[j].Cost)
+	})
+	return result
+}
+
 func fillChannelShareSnapshots(row *ChannelShareRow, stat store.ChannelModelStat) {
 	if row.Source == "" {
 		row.Source = stat.Source
@@ -5196,6 +5312,23 @@ func costForChannelProviderStat(stat store.ChannelProviderModelStat, prices map[
 }
 
 func costForAccountModelStat(stat store.AccountModelStat, prices map[string]store.ModelPrice) float64 {
+	return monitoringModelCost([]string{stat.BillingModel, stat.Model}, stat.ServiceTier, pricing.ModelTokens{
+		PricingModel:            stat.PricingModel,
+		ContextThresholdTokens:  stat.ContextThresholdTokens,
+		InputTokens:             stat.InputTokens,
+		OutputTokens:            stat.OutputTokens,
+		CachedTokens:            stat.CachedTokens,
+		CacheReadTokens:         stat.CacheReadTokens,
+		CacheCreationTokens:     stat.CacheCreationTokens,
+		LongInputTokens:         stat.LongInputTokens,
+		LongOutputTokens:        stat.LongOutputTokens,
+		LongCachedTokens:        stat.LongCachedTokens,
+		LongCacheReadTokens:     stat.LongCacheReadTokens,
+		LongCacheCreationTokens: stat.LongCacheCreationTokens,
+	}, prices)
+}
+
+func costForClientIPModelStat(stat store.ClientIPModelStat, prices map[string]store.ModelPrice) float64 {
 	return monitoringModelCost([]string{stat.BillingModel, stat.Model}, stat.ServiceTier, pricing.ModelTokens{
 		PricingModel:            stat.PricingModel,
 		ContextThresholdTokens:  stat.ContextThresholdTokens,

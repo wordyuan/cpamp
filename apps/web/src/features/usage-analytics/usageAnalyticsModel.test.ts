@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type {
   MonitoringAnalyticsApiKeyStatRow,
+  MonitoringAnalyticsClientIPStatRow,
   MonitoringAnalyticsResponse,
 } from '@/services/api/usageService';
 import { buildSourceInfoMap } from '@/utils/sourceResolver';
@@ -10,6 +11,7 @@ import {
   analyzeUsageBucket,
   buildApiKeyTrendSeries,
   buildApiKeyRows,
+  buildClientIPRows,
   buildCredentialRows,
   buildSelectedApiKeyTrendSeries,
   buildSelectedCredentialTrendSeries,
@@ -215,6 +217,12 @@ describe('usage analytics request model', () => {
       summary: true,
       summary_profile: 'compact',
       api_key_stats: true,
+      granularity: 'day',
+    });
+    expect(buildUsageAnalyticsInclude('clientIPs', 'day')).toEqual({
+      summary: true,
+      summary_profile: 'compact',
+      client_ip_stats: true,
       granularity: 'day',
     });
     expect(buildUsageAnalyticsInclude('credentials', 'day')).toEqual({
@@ -1113,6 +1121,103 @@ describe('usage analytics adapters', () => {
       { apiKeyHash: 'key-c', requestCount: 50, estimatedCost: 20 },
       { apiKeyHash: 'key-a', requestCount: 1000, estimatedCost: 1 },
     ]);
+  });
+
+  it('ranks client IPs by cost and keeps the empty IP as its own unknown bucket', () => {
+    const createRow = (
+      clientIp: string,
+      calls: number,
+      cost: number
+    ): MonitoringAnalyticsClientIPStatRow => ({
+      client_ip: clientIp,
+      calls,
+      success_calls: calls,
+      failure_calls: 0,
+      success_rate: 1,
+      input_tokens: 100,
+      output_tokens: 50,
+      reasoning_tokens: 0,
+      cached_tokens: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      total_tokens: 150,
+      cost,
+      average_latency_ms: 120,
+      last_seen_ms: NOW_MS,
+    });
+
+    const rows = buildClientIPRows([
+      createRow('203.0.113.1', 10, 1),
+      createRow('198.51.100.7', 5, 20),
+      createRow('', 3, 2),
+    ]);
+
+    expect(
+      rows.map(({ clientIp, id, requestCount, estimatedCost }) => ({
+        clientIp,
+        id,
+        requestCount,
+        estimatedCost,
+      }))
+    ).toEqual([
+      { clientIp: '198.51.100.7', id: '198.51.100.7', requestCount: 5, estimatedCost: 20 },
+      { clientIp: '', id: '__unknown__', requestCount: 3, estimatedCost: 2 },
+      { clientIp: '203.0.113.1', id: '203.0.113.1', requestCount: 10, estimatedCost: 1 },
+    ]);
+    expect(buildClientIPRows([createRow('203.0.113.1', 1, 1)], undefined, '203.0.113')).toHaveLength(
+      1
+    );
+    expect(buildClientIPRows([createRow('203.0.113.1', 1, 1)], undefined, '10.0.0.1')).toHaveLength(
+      0
+    );
+  });
+
+  it('adapts client IP stats and carries the client IP drilldown filter', () => {
+    const adapted = adaptUsageAnalyticsData(
+      {
+        generated_at_ms: NOW_MS,
+        granularity: 'hour',
+        client_ip_stats: [
+          {
+            client_ip: '203.0.113.1',
+            calls: 2,
+            success_calls: 1,
+            failure_calls: 1,
+            success_rate: 0.5,
+            input_tokens: 110,
+            output_tokens: 50,
+            reasoning_tokens: 10,
+            cached_tokens: 0,
+            cache_read_tokens: 0,
+            cache_creation_tokens: 0,
+            total_tokens: 170,
+            cost: 3,
+            average_latency_ms: 150,
+            last_seen_ms: NOW_MS,
+          },
+        ],
+      } as MonitoringAnalyticsResponse,
+      'hour'
+    );
+    expect(adapted.clientIPRows).toHaveLength(1);
+    expect(adapted.clientIPRows[0]).toMatchObject({
+      clientIp: '203.0.113.1',
+      requestCount: 2,
+      successCount: 1,
+      failureCount: 1,
+      totalTokens: 170,
+      estimatedCost: 3,
+    });
+    expect(
+      buildMonitoringDetailUrl(
+        { bucketMs: 1000, bucketEndMs: 2000 },
+        { clientIp: '203.0.113.1' }
+      )
+    ).toContain('client_ip=203.0.113.1');
+    // Empty client_ip is meaningful: it selects the unknown-IP bucket.
+    expect(
+      buildMonitoringDetailUrl({ bucketMs: 1000, bucketEndMs: 2000 }, { clientIp: '' })
+    ).toContain('client_ip=');
   });
 
   it('resolves API key aliases by hash across analytics views', () => {

@@ -1185,6 +1185,14 @@ export function RealtimeEventsPanel({
                             {`${t('monitoring.realtime_api_key_label')}: ${apiKeyDisplay.display}`}
                           </small>
                         ) : null}
+                        {sourceDisplay.clientIpLine ? (
+                          <small
+                            className={styles.realtimeApiKeyLine}
+                            title={sourceDisplay.clientIpLine}
+                          >
+                            {sourceDisplay.clientIpLine}
+                          </small>
+                        ) : null}
                       </div>
                     </div>
                   </td>
