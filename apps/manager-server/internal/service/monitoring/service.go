@@ -2494,18 +2494,16 @@ func filterOptionsMatchMainScope(filter store.AnalyticsFilter) bool {
 
 func (s *Service) filterSelectorsWithSource(ctx context.Context, filter store.AnalyticsFilter) (*FilterOptions, bool, error) {
 	optionFilter := filterOptionsBaseFilter(filter)
-	// 预计算的选择项不含转发链，启用代理解析时从原始事件生成。
-	var values store.FilterSelectorValues
-	var derived bool
-	if !filter.TrustedProxyIP.IsValid() {
-		values, derived = s.monitoringReader.FilterSelectors(ctx, optionFilter)
-	}
-	if !derived {
-		var err error
+	// 预计算的选择项没有客户端 IP，单独从原始请求补齐，保留其他维度的聚合结果。
+	values, derived := s.monitoringReader.FilterSelectors(ctx, optionFilter)
+	var err error
+	if derived {
+		values.ClientIPs, err = s.store.UsageEvents.ClientIPFilterValues(ctx, optionFilter)
+	} else {
 		values, err = s.store.FilterSelectorValuesWithFilter(ctx, optionFilter)
-		if err != nil {
-			return nil, false, err
-		}
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	accountStats := buildAccountSelectorStats(values)
 	return &FilterOptions{

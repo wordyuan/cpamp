@@ -1121,6 +1121,12 @@ order by timestamp_ms`, args...)
 	return points, nil
 }
 
+// ClientIPFilterValues 从保留的请求明细读取去重 IP，使用与事件筛选相同的代理解析规则。
+func (r *repository) ClientIPFilterValues(ctx context.Context, filter AnalyticsFilter) ([]string, error) {
+	return r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
+}
+
+// 完整筛选选项和轻量选择器共用同一组 IP 候选值。
 func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter AnalyticsFilter) (FilterOptionValues, error) {
 	providers, err := r.distinctFilterValues(ctx, filter, "coalesce(nullif(auth_provider_snapshot, ''), nullif(provider, ''), '')")
 	if err != nil {
@@ -1138,7 +1144,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
-	clientIPs, err := r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
+	clientIPs, err := r.ClientIPFilterValues(ctx, filter)
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
@@ -1171,6 +1177,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	}, nil
 }
 
+// 轻量选择器只读取各维度候选值，无需生成 IP 消耗排行。
 func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter AnalyticsFilter) (FilterSelectorValues, error) {
 	models, err := r.distinctFilterValues(ctx, filter, usageidentity.SQLRequestAnalyticsModelExpression("model", "requested_model"))
 	if err != nil {
@@ -1192,7 +1199,7 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 		apiKeyHashes = append(apiKeyHashes, apiKeyHash)
 	}
 	sort.Strings(apiKeyHashes)
-	clientIPs, err := r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
+	clientIPs, err := r.ClientIPFilterValues(ctx, filter)
 	if err != nil {
 		return FilterSelectorValues{}, err
 	}

@@ -208,6 +208,11 @@ export const buildScopeFilteredRows = (
       return false;
     }
 
+    // 与后端精确筛选一致，空字符串匹配未记录客户端地址的请求。
+    if (scopeFilters.clientIp !== undefined && (row.clientIp ?? '') !== scopeFilters.clientIp) {
+      return false;
+    }
+
     if (status === 'failed' && !row.failed) return false;
     if (status === 'success' && row.failed) return false;
     if (minLatencyMs !== null && (row.latencyMs === null || row.latencyMs < minLatencyMs)) {

@@ -11,6 +11,7 @@ import {
 } from '@/stores/useAccountCredentialMutationRevisionStore';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { MonitoringCenterPage } from './MonitoringCenterPage';
+import { MonitoringFiltersPanel } from './components/MonitoringFiltersPanel';
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -191,6 +192,7 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', async () => {
           providers: ['codex'],
           models: [],
           channels: [],
+          clientIps: ['203.0.113.1'],
           headerTraceIds: [],
         },
         filteredRows: [],
@@ -397,6 +399,17 @@ describe('MonitoringCenterPage credential quota revision lifecycle', () => {
       rendererMounted = true;
       await flushPromises();
     });
+  });
+
+  it('updates the client IP scope and clears both explicit and unknown IP filters', () => {
+    const filters = () => renderer.root.findByType(MonitoringFiltersPanel).props;
+    expect(filters().clientIps).toEqual(['203.0.113.1']);
+    for (const ip of ['203.0.113.1', '']) {
+      act(() => filters().onClientIpChange(ip));
+      expect(filters().selectedClientIp).toBe(ip);
+      act(() => filters().onClearFilters());
+      expect(filters().selectedClientIp).toBeUndefined();
+    }
   });
 
   // Test 1: successful coverage triggers quota reload.

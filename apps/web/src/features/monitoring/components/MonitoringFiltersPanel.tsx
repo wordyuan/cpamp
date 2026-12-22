@@ -1,8 +1,10 @@
+import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { Input } from '@/components/ui/Input';
 import { Select, type SelectOption } from '@/components/ui/Select';
 import { IconRefreshCw, IconSearch, IconSlidersHorizontal, IconTimer } from '@/components/ui/icons';
 import { MonitoringPanel } from '@/features/monitoring/components/MonitoringPanel';
+import type { AccountDisplayMode } from '@/features/monitoring/accountOverviewState';
 import type { MonitoringTimeRange } from '@/features/monitoring/hooks/useMonitoringData';
 import styles from '../MonitoringCenterPage.module.scss';
 
@@ -14,6 +16,9 @@ type MonitoringFiltersPanelProps = {
   selectedModel: string;
   selectedChannel: string;
   selectedApiKeyHash: string;
+  selectedClientIp?: string;
+  clientIps: string[];
+  accountDisplayMode: AccountDisplayMode;
   selectedStatus: string;
   searchInput: string;
   accountOptions: ReadonlyArray<SelectOption>;
@@ -34,6 +39,7 @@ type MonitoringFiltersPanelProps = {
   onModelChange: (value: string) => void;
   onChannelChange: (value: string) => void;
   onApiKeyChange: (value: string) => void;
+  onClientIpChange: (value: string | undefined) => void;
   onStatusChange: (value: string) => void;
   onSearchChange: (value: string) => void;
   onClearFilters: () => void;
@@ -72,6 +78,9 @@ export function MonitoringFiltersPanel({
   selectedModel,
   selectedChannel,
   selectedApiKeyHash,
+  selectedClientIp,
+  clientIps,
+  accountDisplayMode,
   selectedStatus,
   searchInput,
   accountOptions,
@@ -92,10 +101,32 @@ export function MonitoringFiltersPanel({
   onModelChange,
   onChannelChange,
   onApiKeyChange,
+  onClientIpChange,
   onStatusChange,
   onSearchChange,
   onClearFilters,
 }: MonitoringFiltersPanelProps) {
+  // 脱敏时不向下拉框传递地址，仍允许清除筛选或单独查看未记录 IP 的请求。
+  const showIps = accountDisplayMode === 'full';
+  const clientIpOptions = useMemo(() => {
+    const options: SelectOption[] = [
+      {
+        value: 'all',
+        label: t(showIps ? 'monitoring.filter_all_client_ips' : 'monitoring.filter_ips_masked'),
+      },
+      { value: '', label: t('monitoring.filter_unknown_client_ip') },
+    ];
+    if (showIps) {
+      if (selectedClientIp && !clientIps.includes(selectedClientIp)) {
+        options.push({ value: selectedClientIp, label: selectedClientIp });
+      }
+      for (const ip of clientIps) options.push({ value: ip, label: ip });
+    } else if (selectedClientIp) {
+      options.push({ value: 'masked', label: t('monitoring.filter_ip_applied') });
+    }
+    return options;
+  }, [clientIps, selectedClientIp, showIps, t]);
+
   const autoRefreshLabel = shortLabel(
     t,
     'monitoring.auto_refresh_short',
@@ -217,6 +248,24 @@ export function MonitoringFiltersPanel({
             options={apiKeyOptions}
             onChange={onApiKeyChange}
             ariaLabel={t('monitoring.filter_api_key')}
+            triggerClassName={styles.filterSelectTrigger}
+          />
+          <Select
+            key={accountDisplayMode}
+            value={!showIps && selectedClientIp ? 'masked' : selectedClientIp ?? 'all'}
+            options={clientIpOptions}
+            onChange={(value) => {
+              if (value !== 'masked') onClientIpChange(value === 'all' ? undefined : value);
+            }}
+            search={
+              showIps
+                ? {
+                    placeholder: t('usage_analytics.client_ip_keyword_placeholder'),
+                    emptyLabel: t('monitoring.filter_no_matching_ips'),
+                  }
+                : undefined
+            }
+            ariaLabel={t('monitoring.client_ip')}
             triggerClassName={styles.filterSelectTrigger}
           />
           <Select

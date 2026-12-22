@@ -3,6 +3,8 @@ package monitoring
 import (
 	"context"
 	"net/netip"
+	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
@@ -40,6 +42,44 @@ func TestClientIPProxyDrilldown(t *testing.T) {
 	}
 	if resp.Events == nil || resp.Events.TotalCount != 1 || len(resp.Events.Items) != 1 || resp.Events.Items[0].ClientIP != "203.0.113.2" {
 		t.Fatalf("incorrect IP drilldown: %+v", resp.Events)
+	}
+}
+
+func TestClientIPFilterSelectorsIncludeAllRetainedIPs(t *testing.T) {
+	db := newMonitoringTestStore(t)
+	ctx := context.Background()
+	from := int64(1_778_000_000_000)
+	var events []usage.Event
+	for i, ip := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.1", "203.0.113.3"} {
+		event := monitoringEvent("selector-"+strconv.Itoa(i), from+int64(i), "gpt-a", "auth-1", "source-a", false, 5, 5, 0, 0, 10, nil)
+		event.ClientIP = "172.22.0.1"
+		event.XForwardedFor = ip
+		events = append(events, event)
+	}
+	if _, err := db.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CatchUpUsageMonitoringProjection(ctx, 1000, from+3600000); err != nil {
+		t.Fatal(err)
+	}
+	filter := store.AnalyticsFilter{
+		FromMS:         from,
+		ToMS:           from + 3,
+		ClientIPs:      []string{"203.0.113.1"},
+		TrustedProxyIP: netip.MustParseAddr("172.22.0.1"),
+	}
+	for _, enabled := range []bool{false, true} {
+		svc := New(db)
+		if !enabled {
+			svc.monitoringReader = nil
+		}
+		options, derived, err := svc.filterSelectorsWithSource(ctx, filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if derived != enabled || !slices.Equal(options.ClientIPs, []string{"203.0.113.1", "203.0.113.2"}) {
+			t.Fatalf("enabled=%v derived=%v client IPs=%v", enabled, derived, options.ClientIPs)
+		}
 	}
 }
 

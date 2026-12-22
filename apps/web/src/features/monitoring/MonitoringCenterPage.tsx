@@ -332,7 +332,8 @@ export function MonitoringCenterPage() {
   const [drilldownCacheStatus, setDrilldownCacheStatus] = useState(
     () => initialMonitoringDrilldownFilters.current.cacheStatus
   );
-  const [drilldownClientIp] = useState(
+  // 从用量分析带入的 IP 与手动选择共用状态，清空时保留“全部”和“未知”的区别。
+  const [selectedClientIp, setSelectedClientIp] = useState(
     () => initialMonitoringDrilldownFilters.current.clientIp
   );
   const [expandedAccounts, setExpandedAccounts] = useState<Record<string, boolean>>({});
@@ -483,7 +484,7 @@ export function MonitoringCenterPage() {
       model: selectedModel,
       channel: selectedChannel,
       apiKeyHash: selectedApiKeyHash,
-      clientIp: drilldownClientIp,
+      clientIp: selectedClientIp,
       headerTraceId: selectedHeaderTraceId,
       status: selectedStatus,
     }),
@@ -491,12 +492,12 @@ export function MonitoringCenterPage() {
       drilldownAuthFile,
       drilldownAuthIndex,
       drilldownCacheStatus,
-      drilldownClientIp,
       drilldownMinLatencyMs,
       drilldownProjectId,
       drilldownRequestType,
       selectedAccount,
       selectedApiKeyHash,
+      selectedClientIp,
       selectedChannel,
       selectedHeaderTraceId,
       selectedModel,
@@ -988,6 +989,7 @@ export function MonitoringCenterPage() {
       deferredSearch,
       selectedAccount,
       selectedApiKeyHash,
+      selectedClientIp,
       selectedChannel,
       selectedHeaderTraceId,
       selectedModel,
@@ -1001,6 +1003,7 @@ export function MonitoringCenterPage() {
       deferredSearch,
       selectedAccount,
       selectedApiKeyHash,
+      selectedClientIp,
       selectedChannel,
       selectedHeaderTraceId,
       selectedModel,
@@ -1102,6 +1105,7 @@ export function MonitoringCenterPage() {
     selectedModel !== 'all' ||
     selectedChannel !== 'all' ||
     selectedApiKeyHash !== 'all' ||
+    selectedClientIp !== undefined ||
     selectedHeaderTraceId !== 'all' ||
     selectedStatus !== 'all' ||
     Boolean(drilldownAuthFile) ||
@@ -1221,6 +1225,7 @@ export function MonitoringCenterPage() {
     setSelectedModel(snapshot.selectedModel);
     setSelectedChannel(snapshot.selectedChannel);
     setSelectedApiKeyHash(snapshot.selectedApiKeyHash);
+    setSelectedClientIp(snapshot.selectedClientIp);
     setSelectedHeaderTraceId(snapshot.selectedHeaderTraceId);
     setSelectedStatus(snapshot.selectedStatus);
   }, []);
@@ -1234,6 +1239,7 @@ export function MonitoringCenterPage() {
     setSelectedModel('all');
     setSelectedChannel('all');
     setSelectedApiKeyHash('all');
+    setSelectedClientIp(undefined);
     setSelectedHeaderTraceId('all');
     setSelectedStatus('all');
     setDrilldownAuthFile('');
@@ -1646,6 +1652,7 @@ export function MonitoringCenterPage() {
           selectedModel,
           selectedChannel,
           selectedApiKeyHash,
+          selectedClientIp,
           selectedHeaderTraceId,
           selectedStatus,
         };
@@ -1660,6 +1667,7 @@ export function MonitoringCenterPage() {
       searchInput,
       selectedAccount,
       selectedApiKeyHash,
+      selectedClientIp,
       selectedChannel,
       selectedHeaderTraceId,
       selectedModel,
@@ -2127,6 +2135,9 @@ export function MonitoringCenterPage() {
         selectedModel={selectedModel}
         selectedChannel={selectedChannel}
         selectedApiKeyHash={selectedApiKeyHash}
+        selectedClientIp={selectedClientIp}
+        clientIps={monitoringFilterOptions.clientIps}
+        accountDisplayMode={accountDisplayMode}
         selectedStatus={selectedStatus}
         searchInput={searchInput}
         accountOptions={accountOptions}
@@ -2147,6 +2158,7 @@ export function MonitoringCenterPage() {
         onModelChange={setSelectedModel}
         onChannelChange={setSelectedChannel}
         onApiKeyChange={setSelectedApiKeyHash}
+        onClientIpChange={setSelectedClientIp}
         onStatusChange={(value) => setSelectedStatus(value as StatusFilter)}
         onSearchChange={setSearchInput}
         onClearFilters={clearFilters}

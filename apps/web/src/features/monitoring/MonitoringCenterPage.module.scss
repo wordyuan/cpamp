@@ -1129,7 +1129,7 @@
 
 .filterGrid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   align-items: start;
   gap: 8px;
 }
@@ -1439,8 +1439,15 @@
   max-width: 100%;
 }
 
+.realtimeModelLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .realtimeModelText {
-  display: block;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1493,10 +1500,10 @@
   display: inline-flex;
   align-items: center;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: 4px;
   font-size: 10px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 14px;
   white-space: nowrap;
   color: var(--monitor-green);
   background: color-mix(in srgb, var(--monitor-green) 14%, var(--monitor-surface));
@@ -1852,6 +1859,10 @@
 }
 
 @container monitoring-page (max-width: 1240px) {
+  .filterGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   .statusBar,
   .statusMeta {
     justify-content: flex-end;
@@ -1933,10 +1944,6 @@
   .controlBar .filterSearchInputWrap {
     order: 3;
     grid-column: 1 / -1;
-  }
-
-  .filterGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

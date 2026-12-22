@@ -22,6 +22,7 @@ interface SelectProps {
   options: ReadonlyArray<SelectOption>;
   onChange: (value: string) => void;
   placeholder?: string;
+  search?: { placeholder: string; emptyLabel: string };
   className?: string;
   triggerClassName?: string;
   dropdownClassName?: string;
@@ -82,6 +83,7 @@ export function Select({
   options,
   onChange,
   placeholder,
+  search,
   className,
   triggerClassName,
   dropdownClassName,
@@ -96,6 +98,8 @@ export function Select({
   const selectId = id ?? generatedId;
   const listboxId = `${selectId}-listbox`;
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -106,12 +110,19 @@ export function Select({
     [options, value]
   );
   const isOpen = open && !disabled;
+  // 搜索仅缩小下拉候选范围，触发器始终展示已提交的选项。
+  const keyword = search && isOpen ? query.trim().toLowerCase() : '';
+  const visibleOptions = useMemo(
+    () => (keyword ? options.filter((item) => item.label.toLowerCase().includes(keyword)) : options),
+    [keyword, options]
+  );
 
   const openSelect = useCallback(() => {
     if (disabled) return;
     if (typeof document !== 'undefined') {
       document.dispatchEvent(new CustomEvent(SELECT_OPEN_EVENT, { detail: selectId }));
     }
+    setQuery('');
     setOpen(true);
     setHighlightedIndex(selectedIndex >= 0 ? selectedIndex : 0);
   }, [disabled, selectId, selectedIndex]);
@@ -204,41 +215,42 @@ export function Select({
     };
   }, [isOpen, scheduleDropdownStyleUpdate, updateDropdownStyle]);
 
-  const resolvedHighlightedIndex =
-    highlightedIndex >= 0
-      ? highlightedIndex
-      : selectedIndex >= 0
-        ? selectedIndex
-        : options.length > 0
-          ? 0
-          : -1;
+  const resolvedHighlightedIndex = Math.min(
+    highlightedIndex >= 0 ? highlightedIndex : Math.max(selectedIndex, 0),
+    visibleOptions.length - 1
+  );
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined;
   const displayText = selected?.label ?? placeholder ?? '';
   const isPlaceholder = !selected && placeholder;
 
   const commitSelection = useCallback(
     (nextIndex: number) => {
-      const nextOption = options[nextIndex];
+      // 键盘和鼠标均按搜索结果中的下标提交。
+      const nextOption = visibleOptions[nextIndex];
       if (!nextOption) return;
       onChange(nextOption.value);
       setOpen(false);
-      setHighlightedIndex(nextIndex);
+      if (search) triggerRef.current?.focus();
     },
-    [onChange, options]
+    [onChange, search, visibleOptions]
   );
 
   const moveHighlight = useCallback(
     (direction: 1 | -1) => {
-      if (options.length === 0) return;
-      const nextIndex = (resolvedHighlightedIndex + direction + options.length) % options.length;
+      const count = visibleOptions.length;
+      if (count === 0) return;
+      const nextIndex = (resolvedHighlightedIndex + direction + count) % count;
       setHighlightedIndex(nextIndex);
     },
-    [options.length, resolvedHighlightedIndex]
+    [visibleOptions.length, resolvedHighlightedIndex]
   );
 
   const handleKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLButtonElement>) => {
-      if (disabled) return;
+    (event: React.KeyboardEvent<HTMLButtonElement | HTMLInputElement>) => {
+      if (disabled || event.nativeEvent.isComposing) return;
+      // 输入时保留文本编辑按键，方向键和回车仍用于选择候选项。
+      const editing = event.currentTarget.tagName === 'INPUT';
+      if (editing && ['Home', 'End', ' '].includes(event.key)) return;
 
       switch (event.key) {
         case 'ArrowDown':
@@ -258,14 +270,14 @@ export function Select({
           moveHighlight(-1);
           return;
         case 'Home':
-          if (!isOpen || options.length === 0) return;
+          if (!isOpen || visibleOptions.length === 0) return;
           event.preventDefault();
           setHighlightedIndex(0);
           return;
         case 'End':
-          if (!isOpen || options.length === 0) return;
+          if (!isOpen || visibleOptions.length === 0) return;
           event.preventDefault();
-          setHighlightedIndex(options.length - 1);
+          setHighlightedIndex(visibleOptions.length - 1);
           return;
         case 'Enter':
         case ' ': {
@@ -283,9 +295,11 @@ export function Select({
           if (!isOpen) return;
           event.preventDefault();
           setOpen(false);
+          if (editing) triggerRef.current?.focus();
           return;
         case 'Tab':
           if (isOpen) setOpen(false);
+          if (editing) triggerRef.current?.focus();
           return;
         default:
           return;
@@ -297,7 +311,7 @@ export function Select({
       isOpen,
       moveHighlight,
       openSelect,
-      options.length,
+      visibleOptions.length,
       resolvedHighlightedIndex,
     ]
   );
@@ -308,37 +322,77 @@ export function Select({
       `${selectId}-option-${resolvedHighlightedIndex}`
     );
     highlightedOption?.scrollIntoView({ block: 'nearest' });
-  }, [isOpen, resolvedHighlightedIndex, selectId]);
+  }, [isOpen, keyword, resolvedHighlightedIndex, selectId]);
 
+  const optionButtons =
+    isOpen && dropdownStyle &&
+    visibleOptions.map((opt, index) => {
+      const active = opt.value === value;
+      const highlighted = index === resolvedHighlightedIndex;
+      return (
+        <button
+          key={opt.value}
+          id={`${selectId}-option-${index}`}
+          type="button"
+          role="option"
+          tabIndex={search ? -1 : undefined}
+          aria-selected={active}
+          className={`${styles.option} ${active ? styles.optionActive : ''} ${highlighted ? styles.optionHighlighted : ''}`.trim()}
+          onMouseEnter={() => setHighlightedIndex(index)}
+          onKeyDown={handleKeyDown}
+          onClick={() => commitSelection(index)}
+        >
+          {opt.label}
+        </button>
+      );
+    });
+  const listboxProps = { id: listboxId, role: 'listbox', 'aria-label': ariaLabel };
   const dropdown =
     isOpen && dropdownStyle ? (
       <div
         ref={dropdownRef}
-        className={[styles.dropdown, dropdownClassName].filter(Boolean).join(' ')}
-        id={listboxId}
-        role="listbox"
-        aria-label={ariaLabel}
+        className={[styles.dropdown, dropdownClassName, search && styles.searchable]
+          .filter(Boolean)
+          .join(' ')}
         style={dropdownStyle}
+        {...(search ? {} : listboxProps)}
       >
-        {options.map((opt, index) => {
-          const active = opt.value === value;
-          const highlighted = index === resolvedHighlightedIndex;
-          return (
-            <button
-              key={opt.value}
-              id={`${selectId}-option-${index}`}
-              type="button"
-              role="option"
-              aria-selected={active}
-              className={`${styles.option} ${active ? styles.optionActive : ''} ${highlighted ? styles.optionHighlighted : ''}`.trim()}
-              onMouseEnter={() => setHighlightedIndex(index)}
+        {search ? (
+          <>
+            <input
+              autoFocus
+              type="search"
+              role="combobox"
+              autoComplete="off"
+              className={styles.searchInput}
+              aria-label={search.placeholder}
+              aria-expanded
+              aria-controls={listboxId}
+              aria-activedescendant={
+                resolvedHighlightedIndex >= 0
+                  ? `${selectId}-option-${resolvedHighlightedIndex}`
+                  : undefined
+              }
+              placeholder={search.placeholder}
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setHighlightedIndex(0);
+              }}
               onKeyDown={handleKeyDown}
-              onClick={() => commitSelection(index)}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
+            />
+            <div className={styles.optionList} {...listboxProps}>
+              {optionButtons}
+            </div>
+            {!visibleOptions.length && (
+              <div role="status" className={styles.empty}>
+                {search.emptyLabel}
+              </div>
+            )}
+          </>
+        ) : (
+          optionButtons
+        )}
       </div>
     ) : null;
 
@@ -349,6 +403,7 @@ export function Select({
         ref={wrapRef}
       >
         <button
+          ref={triggerRef}
           id={selectId}
           type="button"
           className={[styles.trigger, triggerClassName].filter(Boolean).join(' ')}

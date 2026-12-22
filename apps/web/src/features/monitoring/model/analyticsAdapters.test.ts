@@ -556,6 +556,7 @@ describe('buildFilterOptionsFromAnalytics', () => {
   it('maps backend option aggregates into stable dropdown candidates', () => {
     const options = buildFilterOptionsFromAnalytics(
       {
+        client_ips: ['203.0.113.5', '2001:db8::1', '203.0.113.5', ''],
         account_stats: [
           {
             id: 'alice@example.com',
@@ -724,6 +725,7 @@ describe('buildFilterOptionsFromAnalytics', () => {
       'bob@example.com',
     ]);
     expect(options.apiKeyRows.map((row) => row.apiKeyLabel)).toEqual(['Key A']);
+    expect(options.clientIps).toEqual(['2001:db8::1', '203.0.113.5']);
     expect(options.providers).toEqual(['codex', 'gemini']);
     expect(options.models).toEqual(['gpt-a', 'gpt-b']);
     expect(options.channels).toEqual(['Primary Channel', 'gemini']);

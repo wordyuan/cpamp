@@ -383,6 +383,9 @@ describe('accountOverviewState', () => {
         selectedApiKeyHash: 'hash-a',
       })
     ).toBe(true);
+    expect(shouldResetAccountOverviewPage(previous, { ...previous, selectedClientIp: '' })).toBe(
+      true
+    );
     expect(
       shouldResetAccountOverviewPage(previous, {
         ...previous,

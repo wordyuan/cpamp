@@ -40,6 +40,7 @@ const createMonitoringEventRow = (
   endpoint: overrides.endpoint ?? '/v1/chat/completions',
   endpointMethod: overrides.endpointMethod ?? 'POST',
   endpointPath: overrides.endpointPath ?? '/v1/chat/completions',
+  clientIp: overrides.clientIp,
   sourceKey: overrides.sourceKey ?? 'source:alpha',
   source: overrides.source ?? 'alpha.json',
   sourceIdentity: overrides.sourceIdentity,
@@ -112,6 +113,7 @@ const createPresentationSnapshot = (id: string): MonitoringPresentationSnapshot 
       providers: [row.provider],
       models: [row.model],
       channels: [row.channel],
+      clientIps: [],
       headerTraceIds: [],
     },
     filteredRows: [row],
@@ -681,6 +683,17 @@ describe('buildRangeFilteredRows', () => {
 });
 
 describe('buildScopeFilteredRows', () => {
+  it('distinguishes exact client IP, unknown IP and no filter', () => {
+    const rows = [
+      createMonitoringEventRow({ id: 'first', clientIp: '203.0.113.1' }),
+      createMonitoringEventRow({ id: 'second', clientIp: '203.0.113.10' }),
+      createMonitoringEventRow({ id: 'missing', clientIp: undefined }),
+    ];
+    expect(buildScopeFilteredRows(rows, { clientIp: '203.0.113.1' })).toEqual([rows[0]]);
+    expect(buildScopeFilteredRows(rows, { clientIp: '' })).toEqual([rows[2]]);
+    expect(buildScopeFilteredRows(rows, {})).toEqual(rows);
+  });
+
   it('applies failed-only status filtering to realtime rows locally', () => {
     const rows = [
       createMonitoringEventRow({ id: 'success-row', failed: false }),

@@ -823,6 +823,7 @@ export const buildFilterOptionsFromAnalytics = (
       providers: [],
       models: [],
       channels: [],
+      clientIps: [],
       headerTraceIds: [],
     };
   }
@@ -945,6 +946,8 @@ export const buildFilterOptionsFromAnalytics = (
       ...Array.from(channelByAuthIndex.values()).map((channel) => channel.name),
       ...(options.providers || []),
     ]),
+    // 候选地址来自筛选接口，未知 IP 单独用空字符串筛选。
+    clientIps: uniqueReadableValues(options.client_ips),
     headerTraceIds: uniqueReadableValues(options.header_trace_ids || []),
   };
 };

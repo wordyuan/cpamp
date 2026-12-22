@@ -1234,17 +1234,19 @@ export function RealtimeEventsPanel({
                       className={`${styles.primaryCell} ${styles.realtimeModelCell}`}
                       title={modelTooltipLines.join('\n')}
                     >
-                      <span className={`${styles.monoCell} ${styles.realtimeModelText}`}>
-                        {requestedModel}
-                      </span>
-                      {row.isFast ? (
-                        <span
-                          className={styles.realtimeFastBadge}
-                          title={t('monitoring.realtime_fast_badge_hint')}
-                        >
-                          {t('monitoring.realtime_fast_badge')}
+                      <div className={styles.realtimeModelLine}>
+                        <span className={`${styles.monoCell} ${styles.realtimeModelText}`}>
+                          {requestedModel}
                         </span>
-                      ) : null}
+                        {row.isFast ? (
+                          <span
+                            className={styles.realtimeFastBadge}
+                            title={t('monitoring.realtime_fast_badge_hint')}
+                          >
+                            {t('monitoring.realtime_fast_badge')}
+                          </span>
+                        ) : null}
+                      </div>
                       {showResolvedModel ? (
                         <small className={`${styles.monoCell} ${styles.realtimeModelRoutedText}`}>
                           {`→ ${resolvedModel}`}

@@ -63,6 +63,7 @@ export type AccountOverviewPageResetState = {
   deferredSearch: string;
   selectedAccount: string;
   selectedApiKeyHash: string;
+  selectedClientIp?: string;
   selectedChannel: string;
   selectedHeaderTraceId: string;
   selectedModel: string;
@@ -301,6 +302,8 @@ export const shouldResetAccountOverviewPage = (
     previous.customStartInput !== next.customStartInput ||
     previous.deferredSearch !== next.deferredSearch ||
     previous.selectedAccount !== next.selectedAccount ||
+    // 未筛选和仅看未知 IP 分属不同分页范围。
+    previous.selectedClientIp !== next.selectedClientIp ||
     previous.selectedApiKeyHash !== next.selectedApiKeyHash ||
     previous.selectedChannel !== next.selectedChannel ||
     previous.selectedHeaderTraceId !== next.selectedHeaderTraceId ||

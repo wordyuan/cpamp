@@ -5,9 +5,9 @@ import { MonitoringFiltersPanel } from './MonitoringFiltersPanel';
 
 const t = ((key: string) => key) as TFunction;
 
-describe('MonitoringFiltersPanel time ranges', () => {
-  it('places yesterday after today in the Request Monitoring presets', () => {
-    const markup = renderToStaticMarkup(
+describe('MonitoringFiltersPanel', () => {
+  const renderPanel = (mode: 'full' | 'masked', selectedClientIp?: string) =>
+    renderToStaticMarkup(
       <MonitoringFiltersPanel
         timeRange="today"
         autoRefreshMs="30000"
@@ -16,6 +16,9 @@ describe('MonitoringFiltersPanel time ranges', () => {
         selectedModel="all"
         selectedChannel="all"
         selectedApiKeyHash="all"
+        selectedClientIp={selectedClientIp}
+        clientIps={['203.0.113.1', '2001:db8::1']}
+        accountDisplayMode={mode}
         selectedStatus="all"
         searchInput=""
         accountOptions={[]}
@@ -36,12 +39,31 @@ describe('MonitoringFiltersPanel time ranges', () => {
         onModelChange={() => {}}
         onChannelChange={() => {}}
         onApiKeyChange={() => {}}
+        onClientIpChange={() => {}}
         onStatusChange={() => {}}
         onSearchChange={() => {}}
         onClearFilters={() => {}}
       />
     );
 
+  it('shows the client IP between API key and status and preserves a drilldown selection', () => {
+    const markup = renderPanel('full', '203.0.113.8');
+    const index = markup.indexOf('aria-label="monitoring.client_ip"');
+    expect(index).toBeGreaterThan(markup.indexOf('aria-label="monitoring.filter_api_key"'));
+    expect(index).toBeLessThan(markup.indexOf('aria-label="monitoring.filter_status"'));
+    expect(markup).toContain('>203.0.113.8<');
+    expect(renderPanel('full')).toContain('monitoring.filter_all_client_ips');
+    expect(renderPanel('full', '')).toContain('monitoring.filter_unknown_client_ip');
+  });
+
+  it('keeps an active IP private in masked mode', () => {
+    const markup = renderPanel('masked', '203.0.113.1');
+    expect(markup).toContain('monitoring.filter_ip_applied');
+    expect(markup).not.toContain('203.0.113.1');
+  });
+
+  it('places yesterday after today in the Request Monitoring presets', () => {
+    const markup = renderPanel('full');
     const rangeLabels = [
       'monitoring.range_today',
       'monitoring.range_yesterday',

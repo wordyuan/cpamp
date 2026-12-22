@@ -81,6 +81,7 @@ export type FocusSnapshot = {
   selectedModel: string;
   selectedChannel: string;
   selectedApiKeyHash: string;
+  selectedClientIp?: string;
   selectedStatus: StatusFilter;
   selectedHeaderTraceId: string;
 };

@@ -101,6 +101,48 @@
     0 0 0 1px color-mix(in srgb, var(--app-input-border-focus) 16%, transparent);
 }
 
+.searchable {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+
+  .optionList {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .option {
+    overflow-wrap: anywhere;
+  }
+}
+
+.searchInput {
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--app-input-bg);
+  border: 1px solid var(--app-input-border);
+  border-radius: var(--app-radius-sm);
+
+  &:focus {
+    outline: none;
+    border-color: var(--app-input-border-focus);
+  }
+}
+
+.empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .option {
   padding: 8px 12px;
   border-radius: var(--app-radius-sm);
