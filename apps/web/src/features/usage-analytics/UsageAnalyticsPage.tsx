@@ -32,7 +32,6 @@ import {
   IconDollarSign,
   IconExternalLink,
   IconFileText,
-  IconGlobe,
   IconInbox,
   IconKey,
   IconModelCluster,
@@ -3552,51 +3551,49 @@ function UsageAnalyticsPageInner() {
       {usage.activeTab === 'clientIPs' ? (
         <>
           <UsageSummarySection cards={clientIPSummaryCards} />
-          <section className={styles.apiKeyAnalysisGrid}>
-            <div className={styles.tablePanel}>
-              <div className={styles.panelHeader}>
-                <div>
-                  <h2>{t('usage_analytics.client_ip_rank_title')}</h2>
-                  <p>{clientIPRankContext}</p>
-                </div>
-                <div className={styles.apiSearchBar}>
-                  <IconSearch size={16} />
-                  <input
-                    value={usage.clientIpKeyword}
-                    onChange={(event) => usage.setClientIpKeyword(event.target.value)}
-                    placeholder={t('usage_analytics.client_ip_keyword_placeholder')}
-                  />
-                </div>
+          <section className={styles.tablePanel}>
+            <div className={styles.panelHeader}>
+              <div>
+                <h2>{t('usage_analytics.client_ip_rank_title')}</h2>
+                <p>{clientIPRankContext}</p>
               </div>
-              <RankTable
-                rows={visibleClientIPRows}
-                type="clientIP"
-                selectedId={usage.selectedClientIP?.clientIp ?? usage.selectedClientIP?.id}
-                onSelect={(row) => usage.setSelectedClientIp(row.clientIp ?? '')}
-              />
+              <div className={styles.apiSearchBar}>
+                <IconSearch size={16} />
+                <input
+                  value={usage.clientIpKeyword}
+                  onChange={(event) => usage.setClientIpKeyword(event.target.value)}
+                  placeholder={t('usage_analytics.client_ip_keyword_placeholder')}
+                />
+              </div>
             </div>
-            {usage.selectedClientIP ? (
-              <DetailPanel
-                row={usage.selectedClientIP}
-                type="clientIP"
-                action={
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      const target = buildClientIPMonitoringUrl(
-                        usage.selectedClientIP?.clientIp ?? ''
-                      );
-                      if (target) navigate(target);
-                    }}
-                  >
-                    <IconExternalLink size={14} />
-                    {t('usage_analytics.view_request_details')}
-                  </Button>
-                }
-              />
-            ) : null}
+            <RankTable
+              rows={visibleClientIPRows}
+              type="clientIP"
+              selectedId={usage.selectedClientIP?.clientIp ?? usage.selectedClientIP?.id}
+              onSelect={(row) => usage.setSelectedClientIp(row.clientIp ?? '')}
+            />
           </section>
+          {usage.selectedClientIP ? (
+            <DetailPanel
+              row={usage.selectedClientIP}
+              type="clientIP"
+              action={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    const target = buildClientIPMonitoringUrl(
+                      usage.selectedClientIP?.clientIp ?? ''
+                    );
+                    if (target) navigate(target);
+                  }}
+                >
+                  <IconExternalLink size={14} />
+                  {t('usage_analytics.view_request_details')}
+                </Button>
+              }
+            />
+          ) : null}
         </>
       ) : null}
 
@@ -4042,11 +4039,9 @@ function RankTable({
                       <IconKey size={16} />
                     ) : type === 'credential' ? (
                       <IconFileText size={16} />
-                    ) : type === 'clientIP' ? (
-                      <IconGlobe size={16} />
-                    ) : (
+                    ) : type === 'model' ? (
                       <IconModelCluster size={16} />
-                    )}
+                    ) : null}
                     {type === 'apiKey'
                       ? getApiKeyRowDisplayLabel(row)
                       : type === 'clientIP' && !row.clientIp
