@@ -113,7 +113,6 @@ const createPresentationSnapshot = (id: string): MonitoringPresentationSnapshot 
       providers: [row.provider],
       models: [row.model],
       channels: [row.channel],
-      clientIps: [],
       headerTraceIds: [],
     },
     filteredRows: [row],

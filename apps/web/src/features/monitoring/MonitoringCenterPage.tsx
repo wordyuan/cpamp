@@ -126,6 +126,8 @@ import {
 } from '@/features/monitoring/model/monitoringCenterPageModel';
 import { resolveMonitoringDimensionCounts } from '@/features/monitoring/model/monitoringAnalyticsModel';
 import { useUsageData } from '@/features/monitoring/hooks/useUsageData';
+import { monitoringAnalyticsApi } from '@/services/api/usageService';
+import type { ClientIpScope } from '@/features/monitoring/hooks/useClientIpOptions';
 import { useHeaderSnapshotsLoader } from '@/features/monitoring/hooks/useHeaderSnapshotsLoader';
 import {
   isUsageImportCancelledError,
@@ -538,6 +540,36 @@ export function MonitoringCenterPage() {
     scopeFilters: monitoringScopeFilters,
     activeDataTab,
   });
+
+  // IP 候选项与轻量选择器共用时间范围和全局搜索，不随监控轮询或当前选中的 IP 重置。
+  const clientIpScope = useMemo<ClientIpScope | null>(() => {
+    if (!requestMonitoringAvailability.available || accountDisplayMode !== 'full') return null;
+    const base = requestMonitoringAvailability.serviceBase;
+    return {
+      timeRange,
+      customTimeRange,
+      load: (request, signal) =>
+        monitoringAnalyticsApi.getAnalytics(
+          base,
+          managementKey,
+          {
+            ...request,
+            search_query: deferredSearch.trim() || undefined,
+            search_api_key_hash: deferredSearchApiKeyHash || undefined,
+          },
+          signal
+        ),
+    };
+  }, [
+    accountDisplayMode,
+    customTimeRange,
+    deferredSearch,
+    deferredSearchApiKeyHash,
+    managementKey,
+    requestMonitoringAvailability.available,
+    requestMonitoringAvailability.serviceBase,
+    timeRange,
+  ]);
 
   const loadHeaderSnapshots = useHeaderSnapshotsLoader({
     serviceBase: requestMonitoringAvailability.serviceBase,
@@ -2136,7 +2168,7 @@ export function MonitoringCenterPage() {
         selectedChannel={selectedChannel}
         selectedApiKeyHash={selectedApiKeyHash}
         selectedClientIp={selectedClientIp}
-        clientIps={monitoringFilterOptions.clientIps}
+        clientIpScope={clientIpScope}
         accountDisplayMode={accountDisplayMode}
         selectedStatus={selectedStatus}
         searchInput={searchInput}

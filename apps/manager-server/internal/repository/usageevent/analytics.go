@@ -90,7 +90,6 @@ type FilterOptionValues struct {
 type FilterSelectorValues struct {
 	Models           []string
 	APIKeyHashes     []string
-	ClientIPs        []string
 	Providers        []string
 	AuthFiles        []string
 	Accounts         []string
@@ -1121,12 +1120,45 @@ order by timestamp_ms`, args...)
 	return points, nil
 }
 
-// ClientIPFilterValues 从保留的请求明细读取去重 IP，使用与事件筛选相同的代理解析规则。
-func (r *repository) ClientIPFilterValues(ctx context.Context, filter AnalyticsFilter) ([]string, error) {
-	return r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
+type ClientIPOption struct {
+	IP         string
+	LastSeenMS int64
 }
 
-// 完整筛选选项和轻量选择器共用同一组 IP 候选值。
+// ClientIPOptions 按最后活跃时间和地址稳定分页，先按解析后的 IP 去重，再应用游标。
+// 关键字按字面子串匹配，避免将 % 和 _ 当成通配符。
+func (r *repository) ClientIPOptions(ctx context.Context, filter AnalyticsFilter, keyword string, beforeMS int64, beforeIP string, limit int) ([]ClientIPOption, error) {
+	where, args := analyticsWhere(filter)
+	query := `select ` + filter.ClientIPExpression() + ` as resolved_ip, max(timestamp_ms) as last_seen_ms
+from usage_events ` + where + ` and resolved_ip <> ''`
+	if keyword = strings.ToLower(strings.TrimSpace(keyword)); keyword != "" {
+		query += " and instr(lower(resolved_ip), ?) > 0"
+		args = append(args, keyword)
+	}
+	query += " group by resolved_ip"
+	if beforeMS > 0 {
+		query += " having (last_seen_ms, resolved_ip) < (?, ?)"
+		args = append(args, beforeMS, beforeIP)
+	}
+	query += " order by last_seen_ms desc, resolved_ip desc limit ?"
+	rows, err := r.db.QueryContext(ctx, query, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	options := make([]ClientIPOption, 0, limit)
+	for rows.Next() {
+		var option ClientIPOption
+		if err := rows.Scan(&option.IP, &option.LastSeenMS); err != nil {
+			return nil, err
+		}
+		options = append(options, option)
+	}
+	return options, rows.Err()
+}
+
+// 完整筛选接口保留原有 IP 列表，监控页使用轻量选择器和独立的 IP 分页。
 func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter AnalyticsFilter) (FilterOptionValues, error) {
 	providers, err := r.distinctFilterValues(ctx, filter, "coalesce(nullif(auth_provider_snapshot, ''), nullif(provider, ''), '')")
 	if err != nil {
@@ -1144,7 +1176,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
-	clientIPs, err := r.ClientIPFilterValues(ctx, filter)
+	clientIPs, err := r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
@@ -1177,7 +1209,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	}, nil
 }
 
-// 轻量选择器只读取各维度候选值，无需生成 IP 消耗排行。
+// 轻量选择器不读取高基数的 IP 列表，避免每次刷新都加载所有地址。
 func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter AnalyticsFilter) (FilterSelectorValues, error) {
 	models, err := r.distinctFilterValues(ctx, filter, usageidentity.SQLRequestAnalyticsModelExpression("model", "requested_model"))
 	if err != nil {
@@ -1199,10 +1231,6 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 		apiKeyHashes = append(apiKeyHashes, apiKeyHash)
 	}
 	sort.Strings(apiKeyHashes)
-	clientIPs, err := r.ClientIPFilterValues(ctx, filter)
-	if err != nil {
-		return FilterSelectorValues{}, err
-	}
 	providers, err := r.distinctFilterValues(ctx, filter, "coalesce(nullif(auth_provider_snapshot, ''), nullif(provider, ''), '')")
 	if err != nil {
 		return FilterSelectorValues{}, err
@@ -1230,7 +1258,6 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 	return FilterSelectorValues{
 		Models:           models,
 		APIKeyHashes:     apiKeyHashes,
-		ClientIPs:        clientIPs,
 		Providers:        providers,
 		AuthFiles:        authFiles,
 		Accounts:         accounts,

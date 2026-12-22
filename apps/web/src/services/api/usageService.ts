@@ -1065,6 +1065,7 @@ export interface MonitoringAnalyticsInclude {
   api_key_timeline?: boolean;
   api_key_stats?: boolean;
   client_ip_stats?: boolean;
+  client_ip_page?: { keyword: string; before_ms?: number; before_ip?: string };
   filter_options?: boolean;
   filter_selectors?: boolean;
   heatmap?: boolean;
@@ -2222,6 +2223,7 @@ export interface MonitoringAnalyticsResponse {
   api_key_timeline?: MonitoringAnalyticsApiKeyTimelinePoint[];
   api_key_stats?: MonitoringAnalyticsApiKeyStatRow[];
   client_ip_stats?: MonitoringAnalyticsClientIPStatRow[];
+  client_ip_page?: { items: string[]; next_before_ms?: number; next_before_ip?: string };
   filter_options?: MonitoringAnalyticsFilterOptions;
   task_buckets?: MonitoringAnalyticsTaskBucketRow[];
   recent_failures?: MonitoringAnalyticsRecentFailure[];

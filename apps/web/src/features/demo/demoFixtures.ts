@@ -1924,6 +1924,10 @@ const buildMonitoringAnalytics = (
     typeof request?.to_ms === 'number' && Number.isFinite(request.to_ms) && request.to_ms > 0
       ? request.to_ms
       : requestNow;
+  // 演示请求没有记录客户端 IP，下拉框直接返回空页，避免构造整份分析结果。
+  if (request?.include?.client_ip_page) {
+    return { generated_at_ms: requestNow, granularity: 'hour', client_ip_page: { items: [] } };
+  }
   const analyticsNow = Math.min(requestNow, rangeEnd);
   const dashboard = dashboardBase(requestNow);
   const timeline = Array.from({ length: 14 }, (_, index) => {

@@ -54,6 +54,30 @@ describe('Select option search', () => {
     vi.unstubAllGlobals();
   });
 
+  it('reports open, search, scroll near the end and close to the remote loader', () => {
+    const onQueryChange = vi.fn();
+    const onLoadMore = vi.fn();
+    act(() => renderer.update(
+      <Select
+        value="all"
+        options={options}
+        search={{ placeholder: 'Search IP', emptyLabel: 'Empty', onQueryChange, onLoadMore }}
+        onChange={onChange}
+      />
+    ));
+    expect(onQueryChange).toHaveBeenLastCalledWith('');
+    const scroll = (scrollTop: number) => renderer.root.findByProps({ role: 'listbox' }).props
+      .onScroll({ currentTarget: { scrollHeight: 1000, clientHeight: 150, scrollTop } });
+    scroll(100);
+    expect(onLoadMore).not.toHaveBeenCalled();
+    scroll(840);
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    act(() => changeQuery(' DB8 '));
+    expect(onQueryChange).toHaveBeenLastCalledWith('db8');
+    act(() => renderer.root.findByProps({ role: 'option' }).props.onClick());
+    expect(onQueryChange).toHaveBeenLastCalledWith(null);
+  });
+
   it('filters labels locally and submits the matching option on click', () => {
     act(() => changeQuery('DB8'));
     expect(onChange).not.toHaveBeenCalled();

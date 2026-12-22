@@ -69,9 +69,13 @@ func TestClientIPProxyHistory(t *testing.T) {
 	if len(calls) != 4 || calls["203.0.113.1"] != 2 || calls["2001:db8::2"] != 1 || calls[proxy] != 2 || calls["192.0.2.2"] != 1 {
 		t.Fatalf("unexpected calls by IP: %v", calls)
 	}
-	options, err := repo.FilterSelectorValuesWithFilter(ctx, filter)
-	if err != nil || len(options.ClientIPs) != 4 {
-		t.Fatalf("selector IPs = %v, err = %v", options.ClientIPs, err)
+	options, err := repo.ClientIPOptions(ctx, filter, "", 0, "", 51)
+	if err != nil || len(options) != 4 {
+		t.Fatalf("selector IPs = %v, err = %v", options, err)
+	}
+	options, err = repo.ClientIPOptions(ctx, filter, " DB8:: ", 0, "", 51)
+	if err != nil || len(options) != 1 || options[0].IP != "2001:db8::2" {
+		t.Fatalf("forwarded IPv6 search = %v, err = %v", options, err)
 	}
 	// 取消信任后，原始记录仍按直连地址统计。
 	filter.TrustedProxyIP = netip.Addr{}
@@ -171,11 +175,16 @@ func TestClientIPModelStatsWithFilter(t *testing.T) {
 	if len(options.ClientIPs) != 2 || options.ClientIPs[0] != "198.51.100.7" || options.ClientIPs[1] != "203.0.113.1" {
 		t.Fatalf("filter option client IPs = %v, want [198.51.100.7 203.0.113.1]", options.ClientIPs)
 	}
-	selectors, err := repo.FilterSelectorValuesWithFilter(ctx, filter)
-	if err != nil {
-		t.Fatalf("filter selector values: %v", err)
+	page, err := repo.ClientIPOptions(ctx, filter, "", 0, "", 51)
+	if err != nil || len(page) != 2 || page[0].IP != "198.51.100.7" {
+		t.Fatalf("client IP page = %v, err = %v", page, err)
 	}
-	if len(selectors.ClientIPs) != 2 {
-		t.Fatalf("filter selector client IPs = %v, want 2 values", selectors.ClientIPs)
+	page, err = repo.ClientIPOptions(ctx, filter, "113.", 0, "", 51)
+	if err != nil || len(page) != 1 || page[0].IP != "203.0.113.1" {
+		t.Fatalf("IP search = %v, err = %v", page, err)
+	}
+	page, err = repo.ClientIPOptions(ctx, filter, "%", 0, "", 51)
+	if err != nil || len(page) != 0 {
+		t.Fatalf("literal search = %v, err = %v", page, err)
 	}
 }

@@ -901,7 +901,6 @@ export function useMonitoringData({
       providers: uniqueOptionValues(rangeFilteredRows.map((row) => row.provider)),
       models: uniqueOptionValues(rangeFilteredRows.map((row) => row.model)),
       channels: uniqueOptionValues(rangeFilteredRows.map((row) => row.channel)),
-      clientIps: uniqueOptionValues(rangeFilteredRows.map((row) => row.clientIp)),
       headerTraceIds: uniqueOptionValues(rangeFilteredRows.map((row) => row.headerTraceId)),
     };
   }, [apiKeyDisplayMap, rangeFilteredRows]);
@@ -949,10 +948,6 @@ export function useMonitoringData({
         ...(selectorOptions?.channels ?? []),
         ...fallbackFilterOptions.channels,
       ]),
-      // 优先使用整个时间范围的地址，旧接口缺少候选值时从已加载事件补充。
-      clientIps: selectorOptions?.clientIps.length
-        ? selectorOptions.clientIps
-        : fallbackFilterOptions.clientIps,
       headerTraceIds: uniqueOptionValues([
         ...(selectorOptions?.headerTraceIds ?? []),
         ...fallbackFilterOptions.headerTraceIds,

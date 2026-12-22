@@ -23,6 +23,7 @@ import (
 )
 
 const (
+	clientIPPageSize           = 50
 	defaultEventsLimit         = 100
 	defaultDrilldownLimit      = 20
 	defaultHeaderSnapshotDays  = 30
@@ -170,6 +171,7 @@ type Include struct {
 	ClientIPStats      bool              `json:"client_ip_stats"`
 	FilterOptions      bool              `json:"filter_options"`
 	FilterSelectors    bool              `json:"filter_selectors"`
+	ClientIPPage       *ClientIPPage     `json:"client_ip_page,omitempty"`
 	Heatmap            bool              `json:"heatmap"`
 	AnomalyPoints      bool              `json:"anomaly_points"`
 	TaskBuckets        bool              `json:"task_buckets"`
@@ -177,6 +179,18 @@ type Include struct {
 	EventsPage         *EventsPage       `json:"events_page"`
 	DrilldownPreview   *DrilldownPreview `json:"drilldown_preview"`
 	Granularity        string            `json:"granularity"`
+}
+
+type ClientIPPage struct {
+	Keyword  string `json:"keyword"`
+	BeforeMS int64  `json:"before_ms"`
+	BeforeIP string `json:"before_ip"`
+}
+
+type ClientIPPageResponse struct {
+	Items        []string `json:"items"`
+	NextBeforeMS int64    `json:"next_before_ms,omitempty"`
+	NextBeforeIP string   `json:"next_before_ip,omitempty"`
 }
 
 type EventsPage struct {
@@ -213,6 +227,7 @@ type Response struct {
 	APIKeyStats        []APIKeyStatRow           `json:"api_key_stats,omitempty"`
 	ClientIPStats      []ClientIPStatRow         `json:"client_ip_stats,omitempty"`
 	FilterOptions      *FilterOptions            `json:"filter_options,omitempty"`
+	ClientIPPage       *ClientIPPageResponse     `json:"client_ip_page,omitempty"`
 	TaskBuckets        []TaskBucketRow           `json:"task_buckets,omitempty"`
 	RecentFailures     []RecentFailure           `json:"recent_failures,omitempty"`
 	Events             *EventsResponse           `json:"events,omitempty"`
@@ -1000,6 +1015,15 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 	filter := buildFilter(req)
 	// 对同一次分析中的排名、筛选与明细使用相同的代理解析规则。
 	filter.TrustedProxyIP = s.TrustedProxyIP
+	response := Response{
+		GeneratedAtMS: time.Now().UnixMilli(),
+		Granularity:   granularity,
+	}
+	// 单独浏览候选 IP 只需要保留的请求明细，跳过归档覆盖率、模型价格和其他统计。
+	if page := req.Include.ClientIPPage; page != nil && req.Include == (Include{ClientIPPage: page}) {
+		response.ClientIPPage, err = s.clientIPPage(ctx, filter, page)
+		return response, err
+	}
 	compactSummary := req.Include.Summary && req.Include.SummaryProfile == "compact"
 	rawCoverage, err := s.store.UsageArchives.RawCoverage(ctx, req.FromMS, req.ToMS)
 	if err != nil {
@@ -1081,11 +1105,6 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		rawCountsPopulated = true
 	}
 	var prices map[string]store.ModelPrice
-
-	response := Response{
-		GeneratedAtMS: time.Now().UnixMilli(),
-		Granularity:   granularity,
-	}
 
 	// summaryTotalCalls caches the count(*) computed for the summary so the
 	// events page can reuse it as total_count without a second table scan
@@ -1275,6 +1294,15 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		queries.Go(func(queryCtx context.Context) error {
 			var queryErr error
 			clientIPStats, queryErr = s.store.ClientIPModelStatsWithFilter(queryCtx, filter)
+			return queryErr
+		})
+	}
+
+	var clientIPPage *ClientIPPageResponse
+	if page := req.Include.ClientIPPage; page != nil {
+		queries.Go(func(queryCtx context.Context) error {
+			var queryErr error
+			clientIPPage, queryErr = s.clientIPPage(queryCtx, filter, page)
 			return queryErr
 		})
 	}
@@ -1503,6 +1531,7 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 	if err := queries.Wait(); err != nil {
 		return Response{}, err
 	}
+	response.ClientIPPage = clientIPPage
 	if deriveChannelStatsFromAccounts {
 		channelStats = channelProviderModelStatsFromAccountStats(accountStats)
 		channelStatsDerived = accountStatsDerived
@@ -1821,7 +1850,7 @@ func buildAnalyticsCoverage(
 		if identityMetricsRequireRaw {
 			appendLimitation("identity_metrics_require_raw_events")
 		}
-		if (req.Include.FilterOptions || req.Include.FilterSelectors) && !sources.FilterOptions {
+		if req.Include.ClientIPPage != nil || ((req.Include.FilterOptions || req.Include.FilterSelectors) && !sources.FilterOptions) {
 			appendLimitation("filter_options_require_raw_events")
 		}
 		if req.Include.EventsPage != nil {
@@ -2492,24 +2521,40 @@ func filterOptionsMatchMainScope(filter store.AnalyticsFilter) bool {
 		strings.TrimSpace(filter.CacheStatus) == ""
 }
 
+// clientIPPage 只返回筛选范围内仍有明细的地址，多取一条判断能否继续翻页，无需统计总数。
+func (s *Service) clientIPPage(ctx context.Context, filter store.AnalyticsFilter, page *ClientIPPage) (*ClientIPPageResponse, error) {
+	options, err := s.store.UsageEvents.ClientIPOptions(ctx, filterOptionsBaseFilter(filter),
+		page.Keyword, page.BeforeMS, page.BeforeIP, clientIPPageSize+1)
+	if err != nil {
+		return nil, err
+	}
+	result := &ClientIPPageResponse{Items: make([]string, 0, clientIPPageSize)}
+	if len(options) > clientIPPageSize {
+		options = options[:clientIPPageSize]
+		last := options[len(options)-1]
+		result.NextBeforeMS, result.NextBeforeIP = last.LastSeenMS, last.IP
+	}
+	for _, option := range options {
+		result.Items = append(result.Items, option.IP)
+	}
+	return result, nil
+}
+
 func (s *Service) filterSelectorsWithSource(ctx context.Context, filter store.AnalyticsFilter) (*FilterOptions, bool, error) {
 	optionFilter := filterOptionsBaseFilter(filter)
-	// 预计算的选择项没有客户端 IP，单独从原始请求补齐，保留其他维度的聚合结果。
+	// 常规选择器只加载低基数维度，IP 候选项由 client_ip_page 独立查询。
 	values, derived := s.monitoringReader.FilterSelectors(ctx, optionFilter)
-	var err error
-	if derived {
-		values.ClientIPs, err = s.store.UsageEvents.ClientIPFilterValues(ctx, optionFilter)
-	} else {
+	if !derived {
+		var err error
 		values, err = s.store.FilterSelectorValuesWithFilter(ctx, optionFilter)
-	}
-	if err != nil {
-		return nil, false, err
+		if err != nil {
+			return nil, false, err
+		}
 	}
 	accountStats := buildAccountSelectorStats(values)
 	return &FilterOptions{
 		Models:       values.Models,
 		APIKeyHashes: values.APIKeyHashes,
-		ClientIPs:    values.ClientIPs,
 		Providers:    values.Providers,
 		AuthFiles:    values.AuthFiles,
 		Accounts:     values.Accounts,

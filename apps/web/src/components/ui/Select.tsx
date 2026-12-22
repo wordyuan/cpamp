@@ -22,7 +22,14 @@ interface SelectProps {
   options: ReadonlyArray<SelectOption>;
   onChange: (value: string) => void;
   placeholder?: string;
-  search?: { placeholder: string; emptyLabel: string };
+  search?: {
+    placeholder: string;
+    emptyLabel: string;
+    onQueryChange?: (keyword: string | null) => void;
+    onLoadMore?: () => void;
+    loadingLabel?: string;
+    retry?: { label: string; onClick: () => void };
+  };
   className?: string;
   triggerClassName?: string;
   dropdownClassName?: string;
@@ -116,6 +123,13 @@ export function Select({
     () => (keyword ? options.filter((item) => item.label.toLowerCase().includes(keyword)) : options),
     [keyword, options]
   );
+
+  // 空串表示展开并浏览首批选项，null 表示关闭并取消远程查询。
+  const onQueryChange = search?.onQueryChange;
+  useEffect(() => {
+    onQueryChange?.(isOpen ? keyword : null);
+  }, [isOpen, keyword, onQueryChange]);
+  useEffect(() => () => onQueryChange?.(null), [onQueryChange]);
 
   const openSelect = useCallback(() => {
     if (disabled) return;
@@ -381,12 +395,24 @@ export function Select({
               }}
               onKeyDown={handleKeyDown}
             />
-            <div className={styles.optionList} {...listboxProps}>
+            <div
+              className={styles.optionList}
+              {...listboxProps}
+              onScroll={(event) => {
+                // 键盘导航也会滚动列表，接近底部时预取下一页。
+                const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+                if (scrollHeight - scrollTop - clientHeight <= 48) search.onLoadMore?.();
+              }}
+            >
               {optionButtons}
             </div>
-            {!visibleOptions.length && (
+            {search.retry ? (
+              <button type="button" className={styles.option} onClick={search.retry.onClick}>
+                {search.retry.label}
+              </button>
+            ) : (search.loadingLabel || !visibleOptions.length) && (
               <div role="status" className={styles.empty}>
-                {search.emptyLabel}
+                {search.loadingLabel || search.emptyLabel}
               </div>
             )}
           </>

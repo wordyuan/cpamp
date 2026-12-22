@@ -336,7 +336,6 @@ export type MonitoringFilterOptions = {
   providers: string[];
   models: string[];
   channels: string[];
-  clientIps: string[];
   headerTraceIds: string[];
 };
 

@@ -286,7 +286,6 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', () => {
         providers: ['openai'],
         models: ['gpt-5'],
         channels: ['default'],
-        clientIps: [],
         headerTraceIds: [],
       },
       filteredRows,

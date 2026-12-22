@@ -5,6 +5,7 @@ import { Select, type SelectOption } from '@/components/ui/Select';
 import { IconRefreshCw, IconSearch, IconSlidersHorizontal, IconTimer } from '@/components/ui/icons';
 import { MonitoringPanel } from '@/features/monitoring/components/MonitoringPanel';
 import type { AccountDisplayMode } from '@/features/monitoring/accountOverviewState';
+import { useClientIpOptions, type ClientIpScope } from '../hooks/useClientIpOptions';
 import type { MonitoringTimeRange } from '@/features/monitoring/hooks/useMonitoringData';
 import styles from '../MonitoringCenterPage.module.scss';
 
@@ -17,7 +18,7 @@ type MonitoringFiltersPanelProps = {
   selectedChannel: string;
   selectedApiKeyHash: string;
   selectedClientIp?: string;
-  clientIps: string[];
+  clientIpScope: ClientIpScope | null;
   accountDisplayMode: AccountDisplayMode;
   selectedStatus: string;
   searchInput: string;
@@ -79,7 +80,7 @@ export function MonitoringFiltersPanel({
   selectedChannel,
   selectedApiKeyHash,
   selectedClientIp,
-  clientIps,
+  clientIpScope,
   accountDisplayMode,
   selectedStatus,
   searchInput,
@@ -108,6 +109,8 @@ export function MonitoringFiltersPanel({
 }: MonitoringFiltersPanelProps) {
   // 脱敏时不向下拉框传递地址，仍允许清除筛选或单独查看未记录 IP 的请求。
   const showIps = accountDisplayMode === 'full';
+  const ipSearch = useClientIpOptions(clientIpScope);
+  const clientIps = ipSearch.items;
   const clientIpOptions = useMemo(() => {
     const options: SelectOption[] = [
       {
@@ -117,10 +120,11 @@ export function MonitoringFiltersPanel({
       { value: '', label: t('monitoring.filter_unknown_client_ip') },
     ];
     if (showIps) {
-      if (selectedClientIp && !clientIps.includes(selectedClientIp)) {
-        options.push({ value: selectedClientIp, label: selectedClientIp });
+      // 固定当前选项，避免异步返回时高亮位置跳到其他地址。
+      if (selectedClientIp) options.push({ value: selectedClientIp, label: selectedClientIp });
+      for (const ip of clientIps) {
+        if (ip !== selectedClientIp) options.push({ value: ip, label: ip });
       }
-      for (const ip of clientIps) options.push({ value: ip, label: ip });
     } else if (selectedClientIp) {
       options.push({ value: 'masked', label: t('monitoring.filter_ip_applied') });
     }
@@ -262,6 +266,12 @@ export function MonitoringFiltersPanel({
                 ? {
                     placeholder: t('usage_analytics.client_ip_keyword_placeholder'),
                     emptyLabel: t('monitoring.filter_no_matching_ips'),
+                    onQueryChange: ipSearch.onQueryChange,
+                    onLoadMore: ipSearch.onLoadMore,
+                    loadingLabel: ipSearch.loading ? t('common.loading') : undefined,
+                    retry: ipSearch.retry
+                      ? { label: t('common.retry'), onClick: ipSearch.retry }
+                      : undefined,
                   }
                 : undefined
             }

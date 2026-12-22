@@ -192,7 +192,6 @@ vi.mock('@/features/monitoring/hooks/useMonitoringData', async () => {
           providers: ['codex'],
           models: [],
           channels: [],
-          clientIps: ['203.0.113.1'],
           headerTraceIds: [],
         },
         filteredRows: [],
@@ -403,7 +402,7 @@ describe('MonitoringCenterPage credential quota revision lifecycle', () => {
 
   it('updates the client IP scope and clears both explicit and unknown IP filters', () => {
     const filters = () => renderer.root.findByType(MonitoringFiltersPanel).props;
-    expect(filters().clientIps).toEqual(['203.0.113.1']);
+    expect(filters()).not.toHaveProperty('clientIps');
     for (const ip of ['203.0.113.1', '']) {
       act(() => filters().onClientIpChange(ip));
       expect(filters().selectedClientIp).toBe(ip);

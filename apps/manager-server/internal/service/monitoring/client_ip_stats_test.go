@@ -45,7 +45,7 @@ func TestClientIPProxyDrilldown(t *testing.T) {
 	}
 }
 
-func TestClientIPFilterSelectorsIncludeAllRetainedIPs(t *testing.T) {
+func TestClientIPFilterSelectorsSkipAddresses(t *testing.T) {
 	db := newMonitoringTestStore(t)
 	ctx := context.Background()
 	from := int64(1_778_000_000_000)
@@ -77,9 +77,65 @@ func TestClientIPFilterSelectorsIncludeAllRetainedIPs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if derived != enabled || !slices.Equal(options.ClientIPs, []string{"203.0.113.1", "203.0.113.2"}) {
+		if derived != enabled || len(options.ClientIPs) != 0 {
 			t.Fatalf("enabled=%v derived=%v client IPs=%v", enabled, derived, options.ClientIPs)
 		}
+	}
+	svc := New(db)
+	svc.TrustedProxyIP = filter.TrustedProxyIP
+	resp, err := svc.Analytics(ctx, Request{
+		FromMS:  from,
+		ToMS:    from + 3,
+		Filters: Filters{ClientIPs: filter.ClientIPs},
+		Include: Include{FilterSelectors: true, ClientIPPage: &ClientIPPage{}},
+	})
+	if err != nil || resp.ClientIPPage == nil || !slices.Equal(resp.ClientIPPage.Items, []string{"203.0.113.1", "203.0.113.2"}) {
+		t.Fatalf("proxy IP options = %+v, err = %v", resp.ClientIPPage, err)
+	}
+	if resp.FilterOptions == nil || len(resp.FilterOptions.ClientIPs) != 0 {
+		t.Fatalf("unexpected selector response: %+v", resp.FilterOptions)
+	}
+}
+
+func TestClientIPPageTiesAndSearch(t *testing.T) {
+	db := newMonitoringTestStore(t)
+	ctx := context.Background()
+	const from = int64(1_778_000_000_000)
+	var events []usage.Event
+	for i := 0; i < 56; i++ {
+		event := monitoringEvent("ip-"+strconv.Itoa(i), from+1, "gpt-a", "auth-1", "source-a", false, 5, 5, 0, 0, 10, nil)
+		event.ClientIP = "192.0.2." + strconv.Itoa(i+1)
+		if i == 55 {
+			event.ClientIP = "192.0.2.1"
+			event.TimestampMS = from + 2
+		}
+		events = append(events, event)
+	}
+	if _, err := db.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db)
+	req := Request{FromMS: from, ToMS: from + 10, Include: Include{ClientIPPage: &ClientIPPage{}}}
+	first, err := svc.Analytics(ctx, req)
+	page := first.ClientIPPage
+	if err != nil || page == nil || len(page.Items) != 50 || page.Items[0] != "192.0.2.1" || page.NextBeforeMS != from+1 || page.NextBeforeIP != page.Items[49] {
+		t.Fatalf("first page = %+v, err = %v", page, err)
+	}
+	req.Include.ClientIPPage = &ClientIPPage{BeforeMS: page.NextBeforeMS, BeforeIP: page.NextBeforeIP}
+	second, err := svc.Analytics(ctx, req)
+	last := second.ClientIPPage
+	if err != nil || last == nil || len(last.Items) != 5 || last.NextBeforeIP != "" || last.NextBeforeMS != 0 {
+		t.Fatalf("last page = %+v, err = %v", last, err)
+	}
+	ips := append(slices.Clone(page.Items), last.Items...)
+	slices.Sort(ips)
+	if len(slices.Compact(ips)) != 55 {
+		t.Fatalf("duplicate addresses across pages: %v", ips)
+	}
+	req.Include.ClientIPPage = &ClientIPPage{Keyword: last.Items[0]}
+	search, err := svc.Analytics(ctx, req)
+	if err != nil || search.ClientIPPage == nil || !slices.Contains(search.ClientIPPage.Items, last.Items[0]) {
+		t.Fatalf("search outside first page = %+v, err = %v", search.ClientIPPage, err)
 	}
 }
 
