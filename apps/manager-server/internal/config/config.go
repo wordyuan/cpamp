@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,7 @@ type Config struct {
 	DataDir                      string
 	DBPath                       string
 	CPAUpstreamURL               string
+	UsageTrustedProxyIP          netip.Addr
 	ManagementKey                string
 	AdminKey                     string
 	DataKey                      string
@@ -135,6 +137,15 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 		return Config{}, err
 	}
 
+	// 仅允许指定一个直接代理地址，避免把整个 Docker 网段的转发头都当作可信来源。
+	var trustedProxyIP netip.Addr
+	if raw := env("USAGE_TRUSTED_PROXY_IP", ""); raw != "" {
+		trustedProxyIP, err = netip.ParseAddr(raw)
+		if err != nil || trustedProxyIP.Zone() != "" || trustedProxyIP.Unmap().IsUnspecified() {
+			return Config{}, fmt.Errorf("USAGE_TRUSTED_PROXY_IP must be a single proxy IP address")
+		}
+	}
+
 	managementKeyFile := defaultSecretFile
 	if cfgFile.ManagementKeyFile != "" {
 		managementKeyFile = resolveConfigPath(cfgFile.ManagementKeyFile, cfgDir)
@@ -158,6 +169,7 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 		HTTPAddr:                     env("HTTP_ADDR", stringFallback(cfgFile.HTTPAddr, "0.0.0.0:18317")),
 		DataDir:                      dataDir,
 		DBPath:                       dbPath,
+		UsageTrustedProxyIP:          trustedProxyIP.Unmap(),
 		CPAUpstreamURL:               env("CPA_UPSTREAM_URL", cfgFile.CPAUpstreamURL),
 		ManagementKey:                readSecret("CPA_MANAGEMENT_KEY", "CPA_MANAGEMENT_KEY_FILE", managementKeyFile),
 		AdminKey:                     readSecret("CPA_MANAGER_ADMIN_KEY", "CPA_MANAGER_ADMIN_KEY_FILE", adminKeyFile),

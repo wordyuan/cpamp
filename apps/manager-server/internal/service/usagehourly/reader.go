@@ -120,6 +120,7 @@ func SupportsAnalyticsFilter(filter store.AnalyticsFilter) bool {
 		len(filter.AuthFiles) == 0 &&
 		len(filter.AuthIndices) == 0 &&
 		len(filter.APIKeyHashes) == 0 &&
+		len(filter.ClientIPs) == 0 &&
 		len(filter.SourceHashes) == 0 &&
 		len(filter.ProjectIDs) == 0 &&
 		len(filter.RequestTypes) == 0 &&

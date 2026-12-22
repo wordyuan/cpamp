@@ -2,6 +2,7 @@ package usageevent
 
 import (
 	"context"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -27,6 +28,57 @@ func clientIPTestEvent(hash, clientIP string, offsetSeconds int64, failed bool, 
 		LatencyMS:       &latency,
 		Failed:          failed,
 		CreatedAtMS:     timestampMS,
+	}
+}
+
+func TestClientIPProxyHistory(t *testing.T) {
+	db, err := sqliterepo.Open(filepath.Join(t.TempDir(), "usage.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	repo := New(db)
+	ctx := context.Background()
+	const proxy = "172.22.0.1"
+	var events []usage.Event
+	for i, row := range []struct{ peer, chain string }{
+		{proxy, "203.0.113.1"},
+		{proxy, "192.0.2.99, 203.0.113.1"},
+		{proxy, "2001:db8::2"},
+		{proxy, "192.0.2.99, invalid"},
+		{proxy, ""},
+		{"192.0.2.2", "203.0.113.1"},
+	} {
+		event := clientIPTestEvent(row.peer+row.chain, row.peer, int64(i), false, 1, 0, 0, 1, 1)
+		event.XForwardedFor = row.chain
+		events = append(events, event)
+	}
+	if _, err := repo.InsertBatch(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	filter := AnalyticsFilter{FromMS: events[0].TimestampMS, ToMS: events[len(events)-1].TimestampMS + 1}
+	filter.TrustedProxyIP = netip.MustParseAddr(proxy)
+	stats, err := repo.ClientIPModelStatsWithFilter(ctx, filter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := make(map[string]int64)
+	for _, row := range stats {
+		calls[row.ClientIP] += row.Calls
+	}
+	if len(calls) != 4 || calls["203.0.113.1"] != 2 || calls["2001:db8::2"] != 1 || calls[proxy] != 2 || calls["192.0.2.2"] != 1 {
+		t.Fatalf("unexpected calls by IP: %v", calls)
+	}
+	options, err := repo.FilterSelectorValuesWithFilter(ctx, filter)
+	if err != nil || len(options.ClientIPs) != 4 {
+		t.Fatalf("selector IPs = %v, err = %v", options.ClientIPs, err)
+	}
+	// 取消信任后，原始记录仍按直连地址统计。
+	filter.TrustedProxyIP = netip.Addr{}
+	filter.ClientIPs = []string{proxy}
+	page, err := repo.EventsPageWithFilter(ctx, filter, 0, 0, 10)
+	if err != nil || len(page.Items) != 5 {
+		t.Fatalf("original peer count = %d, err = %v", len(page.Items), err)
 	}
 }
 

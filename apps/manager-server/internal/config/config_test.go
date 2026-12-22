@@ -356,6 +356,22 @@ func TestNormalizeCollectorMode(t *testing.T) {
 	}
 }
 
+func TestClientIPTrustedProxyConfig(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("USAGE_DATA_DIR", t.TempDir())
+	t.Setenv("USAGE_TRUSTED_PROXY_IP", "172.22.0.1")
+	cfg, err := LoadWithoutCreatingDefault()
+	if err != nil || cfg.UsageTrustedProxyIP.String() != "172.22.0.1" {
+		t.Fatalf("proxy = %v, err = %v", cfg.UsageTrustedProxyIP, err)
+	}
+	for _, invalid := range []string{"0.0.0.0", "172.22.0.0/16", "proxy:8317", "fe80::1%eth0"} {
+		t.Setenv("USAGE_TRUSTED_PROXY_IP", invalid)
+		if _, err := LoadWithoutCreatingDefault(); err == nil {
+			t.Fatalf("accepted proxy %q", invalid)
+		}
+	}
+}
+
 func clearConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
@@ -366,6 +382,7 @@ func clearConfigEnv(t *testing.T) {
 		"CPA_UPSTREAM_URL",
 		"CPA_MANAGEMENT_KEY",
 		"CPA_MANAGEMENT_KEY_FILE",
+		"USAGE_TRUSTED_PROXY_IP",
 		"USAGE_COLLECTOR_MODE",
 		"USAGE_RESP_QUEUE",
 		"USAGE_RESP_POP_SIDE",

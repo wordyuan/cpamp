@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -832,7 +833,13 @@ func NormalizeRaw(raw []byte) (Event, error) {
 	provider := readString(record, "provider", "type", "auth_type", "authType")
 	executorType := readString(record, "executor_type", "executorType")
 	authType := readString(record, "auth_type", "authType")
+	// CPA 的 client_ip 是直连地址，经过反向代理时优先使用 CPA 按可信代理配置解析的地址。
+	// 旧版或异常记录保留直连地址，不自行信任请求中的 X-Forwarded-For。
 	clientIP := readString(record, "client_ip", "clientIp")
+	resolvedIP, _ := record["resolved_client_ip"].(string)
+	if addr, err := netip.ParseAddr(strings.TrimSpace(resolvedIP)); err == nil && addr.Zone() == "" && !addr.Unmap().IsUnspecified() {
+		clientIP = addr.Unmap().String()
+	}
 	xForwardedFor := readString(record, "x_forwarded_for", "xForwardedFor")
 	userAgent := readString(record, "user_agent", "userAgent")
 	// CPA v8.0.39+ reports effective_service_tier: the tier actually sent
@@ -1448,7 +1455,7 @@ func isSecretKey(key string) bool {
 
 func requestMetadataMaxBytes(normalizedKey string) (int, bool) {
 	switch normalizedKey {
-	case "client_ip", "clientip":
+	case "client_ip", "clientip", "resolved_client_ip":
 		return maxClientIPBytes, true
 	case "x_forwarded_for", "xforwardedfor":
 		return maxXForwardedForBytes, true

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ type AnalyticsFilter struct {
 	AuthIndices      []string
 	APIKeyHashes     []string
 	ClientIPs        []string
+	TrustedProxyIP   netip.Addr
 	SourceHashes     []string
 	ProjectIDs       []string
 	RequestTypes     []string
@@ -409,9 +411,7 @@ type APIKeyModelStat struct {
 	LatencySamples        int64
 }
 
-// ClientIPModelStat aggregates per-client-IP totals. ClientIP is the
-// coalesced client_ip value: empty means the source did not report an IP
-// ("unknown" bucket), never a real address.
+// ClientIPModelStat 按解析后的客户端 IP 汇总，空值归入未知来源。
 type ClientIPModelStat struct {
 	usage.LongContextTokens
 	usage.PricingBand
@@ -1136,7 +1136,7 @@ func (r *repository) FilterOptionValuesWithFilter(ctx context.Context, filter An
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
-	clientIPs, err := r.distinctFilterValues(ctx, filter, "coalesce(client_ip, '')")
+	clientIPs, err := r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
 	if err != nil {
 		return FilterOptionValues{}, err
 	}
@@ -1190,7 +1190,7 @@ func (r *repository) FilterSelectorValuesWithFilter(ctx context.Context, filter 
 		apiKeyHashes = append(apiKeyHashes, apiKeyHash)
 	}
 	sort.Strings(apiKeyHashes)
-	clientIPs, err := r.distinctFilterValues(ctx, filter, "coalesce(client_ip, '')")
+	clientIPs, err := r.distinctFilterValues(ctx, filter, filter.ClientIPExpression())
 	if err != nil {
 		return FilterSelectorValues{}, err
 	}
@@ -2619,11 +2619,12 @@ order by max(timestamp_ms) desc, count(*) desc`, args...)
 	return stats, rows.Err()
 }
 
+// 按第一列的客户端 IP 表达式分组，确保筛选值与排名一致。
 func (r *repository) ClientIPModelStatsWithFilter(ctx context.Context, filter AnalyticsFilter) ([]ClientIPModelStat, error) {
 	where, args := analyticsWhere(filter)
 	rows, err := r.db.QueryContext(ctx, pricingBandedUsageEventsCTE+`
 select
-	coalesce(client_ip, ''),
+	`+filter.ClientIPExpression()+`,
 	analytics_model_value as model,
 	billing_model_value as billing_model,
 	pricing_model_value,
@@ -2648,7 +2649,7 @@ select
 	avg(nullif(latency_ms, 0)),
 	count(nullif(latency_ms, 0))
 from banded_usage_events `+where+`
-group by coalesce(client_ip, ''), analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, '')
+group by 1, analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, '')
 order by max(timestamp_ms) desc, count(*) desc`, args...)
 	if err != nil {
 		return nil, err
@@ -2888,7 +2889,7 @@ func (r *repository) EventsPageWithFilter(ctx context.Context, filter AnalyticsF
 	coalesce(endpoint, ''),
 	coalesce(method, ''),
 	coalesce(path, ''),
-	coalesce(client_ip, ''),
+	`+filter.ClientIPExpression()+`,
 	coalesce(x_forwarded_for, ''),
 	coalesce(user_agent, ''),
 	coalesce(auth_index, ''),
@@ -3306,7 +3307,7 @@ func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	addInCondition("auth_file_snapshot", filter.AuthFiles)
 	addInCondition("auth_index", filter.AuthIndices)
 	addInCondition("api_key_hash", filter.APIKeyHashes)
-	addClientIPCondition(filter.ClientIPs, &conditions, &args)
+	addClientIPCondition(filter, &conditions, &args)
 	addInCondition("source_hash", filter.SourceHashes)
 	addInCondition(usageidentity.SQLProjectIDSnapshotExpression(""), filter.ProjectIDs)
 	addInCondition("executor_type", filter.RequestTypes)
@@ -3344,7 +3345,13 @@ func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	return "where " + strings.Join(conditions, " and "), args
 }
 
-func addClientIPCondition(values []string, conditions *[]string, args *[]any) {
+// 按排名中使用的地址精确匹配，避免代理后的不同来源共用一组明细。
+func addClientIPCondition(filter AnalyticsFilter, conditions *[]string, args *[]any) {
+	values := filter.ClientIPs
+	if len(values) == 0 {
+		return
+	}
+	expression := filter.ClientIPExpression()
 	// An empty filter value selects the "unknown" bucket (rows whose source
 	// did not report a client_ip). normalizeFilterValues drops empty strings,
 	// so detect it before normalizing and OR it with the IN list.
@@ -3359,11 +3366,11 @@ func addClientIPCondition(values []string, conditions *[]string, args *[]any) {
 	parts := make([]string, 0, 2)
 	if len(normalized) > 0 {
 		encoded := encodeJSONFilterValues(normalized)
-		parts = append(parts, "coalesce(client_ip, '') in (select value from json_each(?))")
+		parts = append(parts, expression+" in (select value from json_each(?))")
 		*args = append(*args, encoded)
 	}
 	if includesUnknown {
-		parts = append(parts, "coalesce(client_ip, '') = ''")
+		parts = append(parts, expression+" = ''")
 	}
 	if len(parts) == 0 {
 		return

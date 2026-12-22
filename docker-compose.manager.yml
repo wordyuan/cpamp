@@ -16,6 +16,9 @@ services:
       # Optional: set CPA_MANAGER_DATA_KEY or CPA_MANAGER_DATA_KEY_FILE only when you
       # manage this encryption key outside the /data volume.
       USAGE_COLLECTOR_MODE: "auto"
+      # Optional for a single trusted reverse proxy. Use the exact peer IP seen
+      # by CPA only if no other client can reach CPA from that address.
+      # USAGE_TRUSTED_PROXY_IP: "192.0.2.1"
       USAGE_RESP_QUEUE: "usage"
       USAGE_RESP_POP_SIDE: "right"
       USAGE_BATCH_SIZE: "100"

@@ -2,11 +2,46 @@ package monitoring
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usage"
 )
+
+func TestClientIPProxyDrilldown(t *testing.T) {
+	db := newMonitoringTestStore(t)
+	ctx := context.Background()
+	from := int64(1_778_000_000_000)
+	var events []usage.Event
+	for i, ip := range []string{"203.0.113.1", "203.0.113.2"} {
+		event := monitoringEvent(ip, from+int64(i), "gpt-a", "auth-1", "source-a", false, 5, 5, 0, 0, 10, nil)
+		event.ClientIP = "172.22.0.1"
+		event.XForwardedFor = ip
+		events = append(events, event)
+	}
+	if _, err := db.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(db, true)
+	svc.TrustedProxyIP = netip.MustParseAddr("172.22.0.1")
+	resp, err := svc.Analytics(ctx, Request{
+		FromMS:  from,
+		ToMS:    from + 3600000,
+		NowMS:   from + 3600000,
+		Filters: Filters{ClientIPs: []string{"203.0.113.2"}},
+		Include: Include{Summary: true, ClientIPStats: true, EventsPage: &EventsPage{Limit: 10}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Summary == nil || resp.Summary.TotalCalls != 1 || len(resp.ClientIPStats) != 1 || resp.ClientIPStats[0].ClientIP != "203.0.113.2" {
+		t.Fatalf("summary = %+v, stats = %+v", resp.Summary, resp.ClientIPStats)
+	}
+	if resp.Events == nil || resp.Events.TotalCount != 1 || len(resp.Events.Items) != 1 || resp.Events.Items[0].ClientIP != "203.0.113.2" {
+		t.Fatalf("incorrect IP drilldown: %+v", resp.Events)
+	}
+}
 
 func TestAnalyticsClientIPStats(t *testing.T) {
 	db := newMonitoringTestStore(t)

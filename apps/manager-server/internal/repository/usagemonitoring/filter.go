@@ -8,8 +8,10 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usageidentity"
 )
 
+// 汇总表没有客户端 IP 维度，选中 IP 时从原始事件统计。
 func SupportsStatsFilter(filter AnalyticsFilter) bool {
-	return strings.TrimSpace(filter.SearchQuery) == "" &&
+	return len(filter.ClientIPs) == 0 &&
+		strings.TrimSpace(filter.SearchQuery) == "" &&
 		len(filter.ProjectIDs) == 0 &&
 		len(filter.HeaderErrorKinds) == 0 &&
 		len(filter.HeaderErrorCodes) == 0 &&
@@ -25,7 +27,8 @@ func SupportsStatsFilter(filter AnalyticsFilter) bool {
 // raw usage_events path instead of returning a false cross-field match.
 func SupportsEventProjectionFilter(filter AnalyticsFilter) bool {
 	query := strings.TrimSpace(filter.SearchQuery)
-	return !strings.ContainsAny(query, "%_\x1f")
+	// 投影没有独立的客户端 IP 字段，无法执行精确筛选。
+	return len(filter.ClientIPs) == 0 && !strings.ContainsAny(query, "%_\x1f")
 }
 
 // PrefersEventProjection identifies event count/page requests that must scan
@@ -55,6 +58,7 @@ func PrefersEventProjection(filter AnalyticsFilter) bool {
 		strings.TrimSpace(filter.CacheStatus) != ""
 }
 
+// 预聚合筛选项不能反映按客户端 IP 限定的范围。
 func SupportsSelectorFilter(filter AnalyticsFilter) bool {
 	return strings.TrimSpace(filter.SearchQuery) == "" &&
 		strings.TrimSpace(filter.SearchAPIKeyHash) == "" &&
@@ -65,6 +69,7 @@ func SupportsSelectorFilter(filter AnalyticsFilter) bool {
 		len(filter.AuthFiles) == 0 &&
 		len(filter.AuthIndices) == 0 &&
 		len(filter.APIKeyHashes) == 0 &&
+		len(filter.ClientIPs) == 0 &&
 		len(filter.SourceHashes) == 0 &&
 		len(filter.ProjectIDs) == 0 &&
 		len(filter.RequestTypes) == 0 &&

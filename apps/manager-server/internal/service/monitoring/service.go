@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ const (
 )
 
 type Service struct {
+	TrustedProxyIP   netip.Addr
 	store            *store.Store
 	hourlyReader     *usagehourly.Reader
 	monitoringReader *monitoringrollup.Reader
@@ -994,6 +996,8 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		return Response{}, err
 	}
 	filter := buildFilter(req)
+	// 对同一次分析中的排名、筛选与明细使用相同的代理解析规则。
+	filter.TrustedProxyIP = s.TrustedProxyIP
 	compactSummary := req.Include.Summary && req.Include.SummaryProfile == "compact"
 	rawCoverage, err := s.store.UsageArchives.RawCoverage(ctx, req.FromMS, req.ToMS)
 	if err != nil {
@@ -2463,6 +2467,7 @@ func (s *Service) filterOptionsWithSource(
 	return options, derived, nil
 }
 
+// IP 筛选后的统计不能复用为全部来源的筛选项。
 func filterOptionsMatchMainScope(filter store.AnalyticsFilter) bool {
 	return len(filter.Models) == 0 &&
 		len(filter.Providers) == 0 &&
@@ -2471,6 +2476,7 @@ func filterOptionsMatchMainScope(filter store.AnalyticsFilter) bool {
 		len(filter.AuthFiles) == 0 &&
 		len(filter.AuthIndices) == 0 &&
 		len(filter.APIKeyHashes) == 0 &&
+		len(filter.ClientIPs) == 0 &&
 		len(filter.SourceHashes) == 0 &&
 		len(filter.ProjectIDs) == 0 &&
 		len(filter.RequestTypes) == 0 &&
@@ -2486,7 +2492,12 @@ func filterOptionsMatchMainScope(filter store.AnalyticsFilter) bool {
 
 func (s *Service) filterSelectorsWithSource(ctx context.Context, filter store.AnalyticsFilter) (*FilterOptions, bool, error) {
 	optionFilter := filterOptionsBaseFilter(filter)
-	values, derived := s.monitoringReader.FilterSelectors(ctx, optionFilter)
+	// 预计算的选择项不含转发链，启用代理解析时从原始事件生成。
+	var values store.FilterSelectorValues
+	var derived bool
+	if !filter.TrustedProxyIP.IsValid() {
+		values, derived = s.monitoringReader.FilterSelectors(ctx, optionFilter)
+	}
 	if !derived {
 		var err error
 		values, err = s.store.FilterSelectorValuesWithFilter(ctx, optionFilter)
@@ -2509,8 +2520,11 @@ func (s *Service) filterSelectorsWithSource(ctx context.Context, filter store.An
 }
 
 func (s *Service) filterOptionValuesWithSource(ctx context.Context, filter store.AnalyticsFilter) (store.FilterOptionValues, bool, error) {
-	if values, available := s.monitoringReader.FilterOptions(ctx, filter); available {
-		return values, true, nil
+	// 启用代理解析时需要读取原始事件中的转发链。
+	if !filter.TrustedProxyIP.IsValid() {
+		if values, available := s.monitoringReader.FilterOptions(ctx, filter); available {
+			return values, true, nil
+		}
 	}
 	values, err := s.store.FilterOptionValuesWithFilter(ctx, filter)
 	return values, false, err
@@ -3013,6 +3027,8 @@ func filterOptionsBaseFilter(filter store.AnalyticsFilter) store.AnalyticsFilter
 	optionFilter.AuthFiles = nil
 	optionFilter.AuthIndices = nil
 	optionFilter.APIKeyHashes = nil
+	// 与其他维度一致，保留代理配置，仅清除已选 IP。
+	optionFilter.ClientIPs = nil
 	optionFilter.SourceHashes = nil
 	optionFilter.ProjectIDs = nil
 	optionFilter.RequestTypes = nil

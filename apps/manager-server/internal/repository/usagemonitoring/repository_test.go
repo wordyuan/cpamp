@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1628,6 +1629,33 @@ func TestUsageMonitoringStatsFailureDoesNotAdvanceCheckpoint(t *testing.T) {
 	}
 	if after.CoverageEventID != before.CoverageEventID || after.ProcessedEvents != before.ProcessedEvents {
 		t.Fatalf("checkpoint advanced after failed batch: before=%#v after=%#v", before, after)
+	}
+}
+
+func TestClientIPProjectionDetailsAndFilterFallback(t *testing.T) {
+	_, db := newMonitoringRepositoryStore(t)
+	ctx := context.Background()
+	base := int64(1_800_057_600_000)
+	event := monitoringRepositoryEvent("proxy", base, "m", "key", "alice@example.com", "auth", "source", false, 10, 5, 10)
+	event.ClientIP = "172.22.0.1"
+	event.XForwardedFor = "203.0.113.10"
+	if _, err := db.InsertEvents(ctx, []usage.Event{event}); err != nil {
+		t.Fatal(err)
+	}
+	catchUpMonitoringRepository(t, ctx, db)
+	filter := store.AnalyticsFilter{
+		FromMS:         base,
+		ToMS:           base + testDayMS,
+		TrustedProxyIP: netip.MustParseAddr(event.ClientIP),
+		IncludeFailed:  true,
+	}
+	page, _, available, err := db.UsageMonitoring.LoadEventsPage(ctx, filter, 0, 0, 10)
+	if err != nil || !available || len(page.Items) != 1 || page.Items[0].ClientIP != event.XForwardedFor {
+		t.Fatalf("projected page = %+v, available = %v, err = %v", page, available, err)
+	}
+	filter.ClientIPs = []string{"203.0.113.20"}
+	if monitoringrepo.SupportsEventProjectionFilter(filter) || monitoringrepo.SupportsStatsFilter(filter) || monitoringrepo.SupportsSelectorFilter(filter) {
+		t.Fatal("an IP filter must use raw events")
 	}
 }
 

@@ -143,6 +143,9 @@ func fromExisting(
 	if len(automationRuntimeService) > 0 {
 		runtimeService = automationRuntimeService[0]
 	}
+	// 转发链的信任范围只由部署配置决定，面板请求不能覆盖。
+	monitoringService := monitoringsvc.New(st, cfg.DashboardHourlyRollupEnabled)
+	monitoringService.TrustedProxyIP = cfg.UsageTrustedProxyIP
 	collectorService := collectorsvc.New(collectorManager)
 	managerConfigService := managerconfigsvc.New(cfg, st, collectorService)
 	accountProcessingPolicyService := automationsvc.New(cfg, st)
@@ -183,7 +186,7 @@ func fromExisting(
 			managerConfigService,
 			codexinspectionsvc.ServiceOptions{AuthFileMutationCoordinator: authFileMutationCoordinator},
 		),
-		MonitoringService:    monitoringsvc.New(st, cfg.DashboardHourlyRollupEnabled),
+		MonitoringService:    monitoringService,
 		QuotaSnapshotService: quotasnapshotsvc.New(st),
 		ModelPriceService:    modelpricesvc.NewMultiSourceWithModelsDev(st, modelsDevModelPriceSyncURL, modelPriceSyncURL, openRouterModelPriceSyncURL, managerConfigService),
 		APIKeyAliasService:   apikeyaliassvc.New(st),
