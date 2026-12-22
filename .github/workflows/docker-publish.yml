@@ -1,8 +1,9 @@
 name: Publish ip-stats Docker image
 
 on:
-  push:
-    branches: [ip-stats]
+  # 提交就构建
+  #push:
+  #  branches: [ip-stats]
   workflow_dispatch:
 
 permissions:
