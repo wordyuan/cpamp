@@ -108,6 +108,7 @@ func (r *repository) LoadFilterOptions(ctx context.Context, filter AnalyticsFilt
 		AuthFiles:        decoded[1],
 		ProjectIDs:       decoded[2],
 		RequestTypes:     decoded[3],
+		ClientIPs:        []string{}, // 投影不存储 IP，沿用原始查询无候选地址时的空切片。
 		HeaderErrorKinds: decoded[4],
 		HeaderErrorCodes: decoded[5],
 		HeaderQuotaPlans: decoded[6],
