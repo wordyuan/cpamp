@@ -32,7 +32,7 @@ describe('buildRealtimeSourceDisplay request metadata', () => {
     const display = buildRealtimeSourceDisplay(row, t, 'masked');
 
     expect(display.requestMetadataTitle).toBe('');
-    expect(display.clientIpLine).toBe('');
+    expect(display.clientIp).toBe('');
     expect(display.title).not.toContain('192.0.2.10');
     expect(display.title).not.toContain('203.0.113.5');
     expect(display.title).not.toContain('test-client/1.0');
@@ -48,7 +48,7 @@ describe('buildRealtimeSourceDisplay request metadata', () => {
         'User-Agent: test-client/1.0',
       ].join('\n')
     );
-    expect(display.clientIpLine).toBe('Client IP: 192.0.2.10');
+    expect(display.clientIp).toBe('192.0.2.10');
     expect(display.title).toContain('Client IP: 192.0.2.10');
     expect(display.title).toContain(
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'

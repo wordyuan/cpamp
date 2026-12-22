@@ -3276,7 +3276,7 @@
     "realtime_reasoning_label": "Мышление",
     "realtime_service_label": "Сервис",
     "realtime_fast_badge": "Fast",
-    "realtime_fast_badge_hint": "Режим Fast: уровень сервиса priority или псевдоним модели -fast",
+    "realtime_fast_badge_hint": "Уровень сервиса в запросе или ответе — priority или fast, либо псевдоним модели оканчивается на -fast",
     "service_tier": "Уровень сервиса",
     "service_tier_short": "Сервис",
     "request_service_tier_short": "Запрошенный уровень",

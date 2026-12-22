@@ -1070,7 +1070,10 @@ export const buildUsageDetailsFromAnalyticsEvents = (
       x_forwarded_for: readString(item.x_forwarded_for),
       user_agent: readString(item.user_agent),
       reasoning_effort: readString(item.reasoning_effort),
+      // 监控需区分请求和响应，不能只用合并后的等级判断 Fast。
       service_tier: readString(item.service_tier),
+      request_service_tier: readString(item.request_service_tier),
+      response_service_tier: readString(item.response_service_tier),
       executor_type: readString(item.executor_type),
       latency_ms: item.latency_ms ?? undefined,
       ttft_ms: item.ttft_ms ?? undefined,

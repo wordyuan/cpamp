@@ -24,6 +24,9 @@ func TestRequestMetadataPersistsAndIsSearchable(t *testing.T) {
 	event.ClientIP = "192.0.2.10"
 	event.XForwardedFor = "203.0.113.5, 198.51.100.8"
 	event.UserAgent = "test-client/1.0"
+	event.ExecutorType = "codex"
+	event.RequestServiceTier = "auto"
+	event.ResponseServiceTier = "priority"
 	if _, err := repo.InsertBatch(context.Background(), []usage.Event{event}); err != nil {
 		t.Fatalf("insert event: %v", err)
 	}
@@ -52,6 +55,9 @@ func TestRequestMetadataPersistsAndIsSearchable(t *testing.T) {
 			t.Fatalf("search %q item count = %d", query, len(page.Items))
 		}
 		item := page.Items[0]
+		if item.ServiceTier != "auto" || item.RequestServiceTier != "auto" || item.ResponseServiceTier != "priority" {
+			t.Fatalf("search %q tiers = %q/%q/%q", query, item.ServiceTier, item.RequestServiceTier, item.ResponseServiceTier)
+		}
 		if item.ClientIP != event.ClientIP || item.XForwardedFor != event.XForwardedFor || item.UserAgent != event.UserAgent {
 			t.Fatalf("search %q request metadata = client:%q forwarded:%q agent:%q", query, item.ClientIP, item.XForwardedFor, item.UserAgent)
 		}

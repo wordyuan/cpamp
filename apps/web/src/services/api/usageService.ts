@@ -2131,6 +2131,8 @@ export interface MonitoringAnalyticsEventRow {
   stream?: boolean;
   reasoning_effort?: string;
   service_tier?: string;
+  request_service_tier?: string;
+  response_service_tier?: string;
   executor_type?: string;
   input_tokens: number;
   output_tokens: number;

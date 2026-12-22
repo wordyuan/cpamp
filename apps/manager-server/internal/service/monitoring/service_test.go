@@ -67,6 +67,9 @@ func TestBuildEventsIncludesRequestMetadata(t *testing.T) {
 	genTrue := true
 	streamFalse := false
 	response := buildEvents(store.EventsPage{Items: []store.EventPageItem{{
+		RequestServiceTier:  "auto",
+		ResponseServiceTier: "priority",
+
 		EventHash:         "request-metadata",
 		ClientIP:          "192.0.2.10",
 		XForwardedFor:     "203.0.113.5, 198.51.100.8",
@@ -100,7 +103,9 @@ func TestBuildEventsIncludesRequestMetadata(t *testing.T) {
 		t.Fatalf("marshal item: %v", err)
 	}
 	jsonStr := string(marshaled)
-	if !strings.Contains(jsonStr, `"response_model":"gpt-4o-mini"`) ||
+	if !strings.Contains(jsonStr, `"request_service_tier":"auto"`) ||
+		!strings.Contains(jsonStr, `"response_service_tier":"priority"`) ||
+		!strings.Contains(jsonStr, `"response_model":"gpt-4o-mini"`) ||
 		!strings.Contains(jsonStr, `"session_id":"sess-12345"`) ||
 		!strings.Contains(jsonStr, `"parent_session_id":"parent-sess-67890"`) ||
 		!strings.Contains(jsonStr, `"access_token_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"`) ||

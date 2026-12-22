@@ -259,6 +259,7 @@ describe('RealtimeEventsPanel', () => {
     expect(markup).toContain('>medium</span>');
     expect(markup).toContain('>Service</span><span class=');
     expect(markup).toContain('>priority</span>');
+    expect(markup).toContain('title="Requested tier: priority\nReported tier: default"');
     expect(markup).not.toContain('default</span>');
     expect(markup).toContain(styles.realtimeReasoningValue);
     expect(markup).toContain(styles.realtimeServiceValue);
@@ -367,7 +368,7 @@ describe('RealtimeEventsPanel', () => {
     const markup = renderPanel(baseRow({ reasoningTokens: 0 }));
 
     expect(markup).toContain('<colgroup>');
-    expect(markup.match(/<col\b/g)).toHaveLength(12);
+    expect(markup.match(/<col\b/g)).toHaveLength(13);
     expect(
       markup.match(new RegExp(`class="[^"]*${styles.realtimeSettingValue}[^"]*">-</span>`, 'g'))
     ).toHaveLength(2);
@@ -1043,6 +1044,10 @@ describe('RealtimeEventsPanel', () => {
       expect(maskedMarkup).not.toContain(value);
       expect(fullMarkup).toContain(value);
     }
+    expect(maskedMarkup).toContain('<th>Source / API Key</th><th>Client IP</th>');
+    const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
+    expect(maskedMarkup).toContain(`${ipCell}***</td>`);
+    expect(fullMarkup).toContain(`${ipCell}192.0.2.10</td>`);
     expect(maskedMarkup).not.toContain('Request metadata');
     expect(fullMarkup).toContain(`<details class="${styles.realtimeRequestMetadata}">`);
     expect(fullMarkup).toContain('<summary>Request metadata</summary>');
@@ -1051,6 +1056,15 @@ describe('RealtimeEventsPanel', () => {
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'
     );
     expect(fullMarkup).toContain('User-Agent: test-client/1.0');
+  });
+
+  it('shows IPv6 or a missing-value placeholder in the full client IP column', () => {
+    const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
+    const full = { accountDisplayMode: 'full' } as const;
+    expect(renderPanel(baseRow({ clientIp: '2001:db8::1' }), full)).toContain(
+      `${ipCell}2001:db8::1</td>`
+    );
+    expect(renderPanel(baseRow({ clientIp: '' }), full)).toContain(`${ipCell}—</td>`);
   });
 
   it('formats request metadata fields using i18n translation functions in full mode', () => {

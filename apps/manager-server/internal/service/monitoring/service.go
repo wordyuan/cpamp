@@ -950,6 +950,8 @@ type EventRow struct {
 	AuthProjectIDSnapshot  string                        `json:"auth_project_id_snapshot,omitempty"`
 	ReasoningEffort        string                        `json:"reasoning_effort,omitempty"`
 	ServiceTier            string                        `json:"service_tier,omitempty"`
+	RequestServiceTier     string                        `json:"request_service_tier,omitempty"`
+	ResponseServiceTier    string                        `json:"response_service_tier,omitempty"`
 	ExecutorType           string                        `json:"executor_type,omitempty"`
 	InputTokens            int64                         `json:"input_tokens"`
 	OutputTokens           int64                         `json:"output_tokens"`
@@ -4640,6 +4642,7 @@ func buildRecentFailures(failures []store.RecentFailure) []RecentFailure {
 	return result
 }
 
+// 监控明细保留请求和响应两侧的服务等级，供前端标记 Fast 并解释等级差异。
 func buildEvents(page store.EventsPage, totalCount int64) *EventsResponse {
 	items := make([]EventRow, 0, len(page.Items))
 	for _, item := range page.Items {
@@ -4675,6 +4678,8 @@ func buildEvents(page store.EventsPage, totalCount int64) *EventsResponse {
 			AuthProjectIDSnapshot:  item.AuthProjectIDSnapshot,
 			ReasoningEffort:        item.ReasoningEffort,
 			ServiceTier:            item.ServiceTier,
+			RequestServiceTier:     item.RequestServiceTier,
+			ResponseServiceTier:    item.ResponseServiceTier,
 			ExecutorType:           item.ExecutorType,
 			InputTokens:            item.InputTokens,
 			OutputTokens:           item.OutputTokens,

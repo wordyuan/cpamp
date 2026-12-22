@@ -1639,6 +1639,8 @@ func TestClientIPProjectionDetailsAndFilterFallback(t *testing.T) {
 	event := monitoringRepositoryEvent("proxy", base, "m", "key", "alice@example.com", "auth", "source", false, 10, 5, 10)
 	event.ClientIP = "172.22.0.1"
 	event.XForwardedFor = "203.0.113.10"
+	event.RequestServiceTier = "priority"
+	event.ResponseServiceTier = "default"
 	if _, err := db.InsertEvents(ctx, []usage.Event{event}); err != nil {
 		t.Fatal(err)
 	}
@@ -1652,6 +1654,9 @@ func TestClientIPProjectionDetailsAndFilterFallback(t *testing.T) {
 	page, _, available, err := db.UsageMonitoring.LoadEventsPage(ctx, filter, 0, 0, 10)
 	if err != nil || !available || len(page.Items) != 1 || page.Items[0].ClientIP != event.XForwardedFor {
 		t.Fatalf("projected page = %+v, available = %v, err = %v", page, available, err)
+	}
+	if item := page.Items[0]; item.RequestServiceTier != "priority" || item.ResponseServiceTier != "default" {
+		t.Fatalf("projected tiers = %q/%q", item.RequestServiceTier, item.ResponseServiceTier)
 	}
 	filter.ClientIPs = []string{"203.0.113.20"}
 	if monitoringrepo.SupportsEventProjectionFilter(filter) || monitoringrepo.SupportsStatsFilter(filter) || monitoringrepo.SupportsSelectorFilter(filter) {

@@ -136,7 +136,7 @@ func (r *repository) LoadEventsPage(
 	}, state, true, nil
 }
 
-// 投影只选取候选 ID，回查明细时仍需按与 IP 排名相同的规则展示请求来源。
+// 投影只选取候选 ID，回查明细时与原始事件分页保持相同的 IP 解析规则和请求、响应等级。
 func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates []eventPageCandidate, filter AnalyticsFilter) ([]EventPageItem, error) {
 	if len(candidates) == 0 {
 		return []EventPageItem{}, nil
@@ -177,6 +177,8 @@ func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates 
 		coalesce(auth_project_id_snapshot, ''),
 		coalesce(reasoning_effort, ''),
 		coalesce(service_tier, ''),
+		coalesce(request_service_tier, ''),
+		coalesce(response_service_tier, ''),
 		coalesce(executor_type, ''),
 		coalesce(normalized_total_input_tokens, input_tokens, 0),
 		coalesce(output_tokens, 0),
@@ -246,6 +248,8 @@ func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates 
 			&item.AuthProjectIDSnapshot,
 			&item.ReasoningEffort,
 			&item.ServiceTier,
+			&item.RequestServiceTier,
+			&item.ResponseServiceTier,
 			&item.ExecutorType,
 			&item.InputTokens,
 			&item.OutputTokens,

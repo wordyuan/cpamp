@@ -101,7 +101,8 @@ export const buildRealtimeSourceDisplay = (
     metaCandidate && metaCandidate.label
       ? `${metaCandidate.label}: ${metaCandidate.value}`
       : metaCandidate?.value || '';
-  const clientIp = row.clientIp?.trim() || '';
+  // 独立 IP 列与请求元数据共用脱敏规则，避免在提示文本中泄露地址。
+  const clientIp = accountDisplayMode === 'full' ? firstReadable(row.clientIp) : '';
   const xForwardedFor = row.xForwardedFor?.trim() || '';
   const userAgent = row.userAgent?.trim() || '';
   const sessionId = row.sessionId?.trim() || '';
@@ -113,9 +114,7 @@ export const buildRealtimeSourceDisplay = (
   const requestMetadata =
     accountDisplayMode === 'full'
       ? [
-          hasReadableRealtimeValue(clientIp)
-            ? `${t('monitoring.client_ip')}: ${clientIp}`
-            : '',
+          clientIp ? `${t('monitoring.client_ip')}: ${clientIp}` : '',
           hasReadableRealtimeValue(xForwardedFor)
             ? `${t('monitoring.x_forwarded_for_unverified')}: ${xForwardedFor}`
             : '',
@@ -137,12 +136,6 @@ export const buildRealtimeSourceDisplay = (
         ]
       : [];
   const requestMetadataTitle = requestMetadata.filter(hasReadableRealtimeValue).join('\n');
-  // Visible on its own line in the realtime table (full mode only), so the
-  // client IP is not hidden behind the collapsed request-metadata details.
-  const clientIpLine =
-    accountDisplayMode === 'full' && hasReadableRealtimeValue(clientIp)
-      ? `${t('monitoring.client_ip')}: ${clientIp}`
-      : '';
   const title = Array.from(
     new Set(
       [
@@ -164,6 +157,6 @@ export const buildRealtimeSourceDisplay = (
     meta,
     title,
     requestMetadataTitle,
-    clientIpLine,
+    clientIp,
   };
 };

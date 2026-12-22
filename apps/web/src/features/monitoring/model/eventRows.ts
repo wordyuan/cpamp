@@ -1,4 +1,5 @@
 import type { CredentialInfo } from '@/types/sourceInfo';
+import { normalizeAnalyticsModel } from '@/utils/analyticsModel';
 import { buildSourceInfoMap, resolveSourceDisplay } from '@/utils/sourceResolver';
 import {
   calculateCost,
@@ -178,20 +179,17 @@ export const buildEventRows = (
         detail.response_service_tier ?? detail.responseServiceTier
       );
       const serviceTier =
-        requestServiceTier ||
         readString(detail.service_tier ?? detail.serviceTier) ||
+        requestServiceTier ||
         responseServiceTier;
-      // Fast Mode: the effective service tier is 'priority' (CPA v8.0.39+
-      // reports it as effective_service_tier), or the model alias ends in
-      // '-fast'. The literal word "fast" never appears as a tier value.
-      const effectiveServiceTier = requestServiceTier || serviceTier || responseServiceTier;
-      const isFastModel = (value: string) =>
-        value.trim().toLowerCase().endsWith('-fast');
+      // 请求与响应等级可能不同，任一侧明确标注 Fast 即可识别。模型别名需先去掉推理参数。
       const isFast =
-        effectiveServiceTier.trim().toLowerCase() === 'priority' ||
-        isFastModel(requestedModel) ||
-        isFastModel(resolvedModel) ||
-        isFastModel(responseModel);
+        [serviceTier, requestServiceTier, responseServiceTier].some((tier) =>
+          /^(priority|fast)$/i.test(tier.trim())
+        ) ||
+        [requestedModel || readString(detail.__modelName), resolvedModel, responseModel].some((model) =>
+          normalizeAnalyticsModel(model.trim()).toLowerCase().endsWith('-fast')
+        );
       const executorType = readString(detail.executor_type ?? detail.executorType);
       const failStatusCodeRaw = detail.fail_status_code ?? detail.failStatusCode;
       const failStatusCode =

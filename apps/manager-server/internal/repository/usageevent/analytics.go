@@ -495,6 +495,8 @@ type EventPageItem struct {
 	AuthProjectIDSnapshot  string
 	ReasoningEffort        string
 	ServiceTier            string
+	RequestServiceTier     string
+	ResponseServiceTier    string
 	ExecutorType           string
 	InputTokens            int64
 	OutputTokens           int64
@@ -2853,6 +2855,7 @@ func (r *repository) EventsCountWithFilter(ctx context.Context, filter Analytics
 	return total, nil
 }
 
+// 请求监控分别读取请求与响应等级，避免合并后的计费等级掩盖 Fast 请求。
 func (r *repository) EventsPageWithFilter(ctx context.Context, filter AnalyticsFilter, beforeMS int64, beforeID int64, limit int) (EventsPage, error) {
 	if limit <= 0 {
 		return EventsPage{}, nil
@@ -2904,6 +2907,8 @@ func (r *repository) EventsPageWithFilter(ctx context.Context, filter AnalyticsF
 	coalesce(auth_project_id_snapshot, ''),
 	coalesce(reasoning_effort, ''),
 	coalesce(service_tier, ''),
+	coalesce(request_service_tier, ''),
+	coalesce(response_service_tier, ''),
 	coalesce(executor_type, ''),
 	`+normalizedInputExpr+`,
 	output_tokens,
@@ -2973,6 +2978,8 @@ limit ?`, args...)
 			&item.AuthProjectIDSnapshot,
 			&item.ReasoningEffort,
 			&item.ServiceTier,
+			&item.RequestServiceTier,
+			&item.ResponseServiceTier,
 			&item.ExecutorType,
 			&item.InputTokens,
 			&item.OutputTokens,

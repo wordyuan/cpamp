@@ -194,17 +194,36 @@ describe('buildEventRows', () => {
     expect(row.searchText).toContain('fast');
   });
 
-  it('marks -fast model rows as Fast even with an auto service tier', () => {
+  it.each([
+    ['auto', 'auto', 'priority'],
+    ['default', 'priority', 'default'],
+    ['auto', 'auto', 'FAST'],
+  ])('recognizes Fast across tiers %s / %s / %s', (tier, request, response) => {
     const [row] = buildRows({
-      __requestedModel: 'gpt-6-astra-fast',
-      service_tier: 'auto',
-      request_service_tier: 'auto',
-      response_service_tier: 'default',
+      service_tier: tier,
+      request_service_tier: request,
+      response_service_tier: response,
     });
 
+    expect(row.serviceTier).toBe(tier);
     expect(row.isFast).toBe(true);
     expect(row.searchText).toContain('fast');
   });
+
+  it.each(['gpt-6-astra-fast', 'gpt-6-astra-fast(xhigh)'])(
+    'marks %s as Fast even with an auto service tier',
+    (model) => {
+      const [row] = buildRows({
+        __requestedModel: model,
+        service_tier: 'auto',
+        request_service_tier: 'auto',
+        response_service_tier: 'default',
+      });
+
+      expect(row.isFast).toBe(true);
+      expect(row.searchText).toContain('fast');
+    }
+  );
 
   it('does not mark auto service tier rows with a normal model as Fast', () => {
     const [row] = buildRows({

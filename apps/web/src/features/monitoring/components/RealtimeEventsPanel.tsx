@@ -1124,10 +1124,12 @@ export function RealtimeEventsPanel({
             <col />
             <col />
             <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
               <th>{sourceApiKeyLabel}</th>
+              <th>{t('monitoring.client_ip')}</th>
               <th>{t('monitoring.column_model')}</th>
               <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{recentStatusLabel}</th>
@@ -1182,12 +1184,14 @@ export function RealtimeEventsPanel({
               const serviceTier = formatOptionalText(row.serviceTier);
               const requestServiceTier = formatOptionalText(row.requestServiceTier);
               const responseServiceTier = formatOptionalText(row.responseServiceTier);
-              const effectiveServiceTier =
-                requestServiceTier !== '-'
-                  ? requestServiceTier
-                  : serviceTier !== '-'
-                    ? serviceTier
-                    : responseServiceTier;
+              // 保留原有服务等级展示，通过提示区分 Fast 的请求和响应依据。
+              const serviceTierTitle =
+                requestServiceTier !== '-' || responseServiceTier !== '-'
+                  ? [
+                      `${t('monitoring.request_service_tier_short')}: ${requestServiceTier}`,
+                      `${t('monitoring.response_service_tier_short')}: ${responseServiceTier}`,
+                    ].join('\n')
+                  : undefined;
               const requestDiagnosticDetails = buildRequestDiagnosticDetails(row, t, locale);
               const requestDiagnosticTooltipId = requestDiagnosticDetails
                 ? `${tooltipIdPrefix}-request-diagnostic-tooltip-${row.id}`
@@ -1219,16 +1223,11 @@ export function RealtimeEventsPanel({
                             {`${t('monitoring.realtime_api_key_label')}: ${apiKeyDisplay.display}`}
                           </small>
                         ) : null}
-                        {sourceDisplay.clientIpLine ? (
-                          <small
-                            className={styles.realtimeApiKeyLine}
-                            title={sourceDisplay.clientIpLine}
-                          >
-                            {sourceDisplay.clientIpLine}
-                          </small>
-                        ) : null}
                       </div>
                     </div>
+                  </td>
+                  <td className={`${styles.monoCell} ${styles.realtimeClientIp}`}>
+                    {accountDisplayMode === 'full' ? sourceDisplay.clientIp || '—' : '***'}
                   </td>
                   <td>
                     <div
@@ -1281,8 +1280,9 @@ export function RealtimeEventsPanel({
                         </span>
                         <span
                           className={`${styles.realtimeSettingValue} ${styles.realtimeServiceValue}`}
+                          title={serviceTierTitle}
                         >
-                          {effectiveServiceTier}
+                          {serviceTier}
                         </span>
                       </span>
                     </div>
@@ -1398,7 +1398,7 @@ export function RealtimeEventsPanel({
             })}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={12}>{emptyState}</td>
+                <td colSpan={13}>{emptyState}</td>
               </tr>
             ) : null}
           </tbody>
