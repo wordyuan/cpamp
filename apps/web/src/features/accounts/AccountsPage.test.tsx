@@ -18676,6 +18676,20 @@ describe('AccountsPage replacement flows', () => {
     expect(mocks.listAccountActionCandidates).toHaveBeenCalledTimes(3);
   });
 
+  it('shows default and explicit zero weights beside list priorities', async () => {
+    const defaultFile = makeCodexFile('default.json', 'auth-default', 'default@example.com');
+    const zeroFile = { ...makeCodexFile('zero.json', 'auth-zero', 'zero@example.com'), weight: 0 };
+    mocks.files = [defaultFile, zeroFile];
+
+    const renderer = await renderAccountsPage();
+    expect(getAccountCardText(renderer, getAuthFileSelectionKey(defaultFile))).toContain(
+      'accounts.config_weight_label 1'
+    );
+    expect(getAccountCardText(renderer, getAuthFileSelectionKey(zeroFile))).toContain(
+      'accounts.config_weight_label 0'
+    );
+  });
+
   describe('inline priority editing', () => {
     it('enters inline editing on priority click and saves valid change on blur', async () => {
       const renderer = await renderAccountsPage();
@@ -19258,6 +19272,7 @@ describe('AccountsPage replacement flows', () => {
           ...makeCodexFile('prod.json', 'auth-prod', 'prod@example.com'),
           note: '生产备用账号',
           priority: 50,
+          weight: 7,
           recent_requests: [{ success: 12, failed: 1 }],
         },
       ];
@@ -19285,6 +19300,7 @@ describe('AccountsPage replacement flows', () => {
       const cardText = readText(cards[0]);
       expect(cardText).toContain('生产备用账号');
       expect(cardText).toContain('accounts.col_priority 50');
+      expect(cardText).toContain('accounts.config_weight_label 7');
       expect(
         cards[0].findAllByProps({
           'data-account-priority-trigger': getAuthFileSelectionKey(mocks.files[0]),

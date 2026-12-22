@@ -235,6 +235,7 @@ import {
 import { resolveAccountQuotaWindowUsageAndForecast } from '@/features/accounts/model/accountQuotaWindowUsagePresentation';
 import { formatCompactNumber, formatCompactUsd, formatUsd } from '@/utils/usage';
 import { resolveCredentialIdentity } from '@/utils/authFileCredentialIdentity';
+import { getCredentialWeightComparisonValue } from '@/utils/credentialWeight';
 import {
   getAuthFileCodexInspectionKeyForFile,
   getAuthFileCodexInspectionKeyForIdentity,
@@ -11222,6 +11223,9 @@ export function AccountsPage() {
   };
 
   const resolveAccountRowContext = (row: AccountRow) => {
+    // 仅未配置时使用默认权重 1，保留显式的 0，非法值用占位符标示。
+    const weight = getCredentialWeightComparisonValue(row.raw.weight);
+    const weightLabel = `${t('accounts.config_weight_label')} ${weight === 'invalid' ? '—' : (weight ?? 1)}`;
     const recommendation = recommendationBySelectionKey.get(row.selectionKey) ?? null;
     const accountHistory = verifiedAccountHistoryByRowKey.get(row.selectionKey) ?? null;
     const quotaWindows =
@@ -11309,6 +11313,7 @@ export function AccountsPage() {
       subscriptionPresentation,
       codexResetCreditsCount,
       hasCodexResetCredits,
+      weightLabel,
       providerIcon,
       quotaEmptyLabel,
       quotaWindowTitle,
@@ -11696,6 +11701,7 @@ export function AccountsPage() {
                           {t('accounts.col_priority')} {ctx.item.identity.priority}
                         </button>
                       )}
+                      <span className={styles.accountWeightMeta}>{ctx.weightLabel}</span>
                     </div>
                   </div>
 
@@ -12122,6 +12128,7 @@ export function AccountsPage() {
                           {t('accounts.col_priority')} {ctx.item.identity.priority}
                         </button>
                       )}
+                      <span className={styles.accountWeightMeta}>{ctx.weightLabel}</span>
                     </div>
                   </div>
 

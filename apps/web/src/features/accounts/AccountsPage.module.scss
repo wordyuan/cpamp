@@ -625,7 +625,7 @@
 .accountGridCardMetaBadges {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 
@@ -634,7 +634,8 @@
     margin-left: 2px;
   }
 
-  .accountPriorityButton {
+  .accountPriorityButton,
+  .accountWeightMeta {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -647,6 +648,9 @@
     border: 1px solid color-mix(in srgb, var(--accounts-border) 80%, transparent);
     background: var(--accounts-surface);
     color: var(--accounts-muted);
+  }
+
+  .accountPriorityButton {
     cursor: pointer;
     transition:
       border-color 0.14s ease,
@@ -1650,8 +1654,8 @@
 }
 
 .accountHealthMetaRow {
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
 
   small {
     min-width: 0;
@@ -1664,6 +1668,7 @@
   }
 }
 
+.accountWeightMeta,
 .accountPriorityMeta,
 .accountPriorityMetaDanger {
   display: inline-flex;
@@ -1680,6 +1685,7 @@
   white-space: nowrap;
 }
 
+.accountWeightMeta,
 .accountPriorityMeta {
   color: var(--accounts-muted);
 }
