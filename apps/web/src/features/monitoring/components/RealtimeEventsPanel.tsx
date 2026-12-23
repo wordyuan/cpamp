@@ -1130,7 +1130,7 @@ export function RealtimeEventsPanel({
           <thead>
             <tr>
               <th>{sourceApiKeyLabel}</th>
-              <th>{t('monitoring.client_ip')}</th>
+              <th>{t('monitoring.client_ip')}/{t('monitoring.session_id')}</th>
               <th>{t('monitoring.column_model')}</th>
               <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{recentStatusLabel}</th>

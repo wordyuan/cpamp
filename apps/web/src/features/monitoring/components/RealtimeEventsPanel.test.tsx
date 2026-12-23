@@ -1044,7 +1044,7 @@ describe('RealtimeEventsPanel', () => {
       expect(maskedMarkup).not.toContain(value);
       expect(fullMarkup).toContain(value);
     }
-    expect(maskedMarkup).toContain('<th>Source / API Key</th><th>Client IP</th>');
+    expect(maskedMarkup).toContain('<th>Source / API Key</th><th>Client IP/Session ID (i18n)</th>');
     const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
     expect(maskedMarkup).toContain(`${ipCell}***</td>`);
     expect(fullMarkup).toContain(`${ipCell}192.0.2.10</td>`);
