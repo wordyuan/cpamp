@@ -1,0 +1,212 @@
+package ipregion
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+// Manager 串行处理手动检查与更新，下载期间继续使用当前查询器。
+type Manager struct {
+	op        sync.Mutex
+	mu        sync.RWMutex
+	active    *Resolver
+	root      string
+	dir       string
+	installed bool
+	ids       [2]string
+	client    *http.Client
+}
+
+// NewManager 优先恢复成功安装的快照。无可用库时仍允许管理员首次安装。
+func NewManager(bundled, dataDir string) *Manager {
+	m := &Manager{
+		root: filepath.Join(dataDir, "ipregion"),
+		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+	}
+	if err := m.restore(); err != nil {
+		log.Printf("restore ip2region snapshot: %v", err)
+	}
+	if m.installed || bundled == "" {
+		return m
+	}
+	m.dir = bundled
+	var err error
+	m.active, err = Open(bundled)
+	if err != nil {
+		log.Printf("load bundled ip2region databases: %v", err)
+	}
+	for i, name := range names {
+		if m.active != nil && m.active.loaded[i] {
+			m.ids[i], err = localID(filepath.Join(bundled, name))
+			if err != nil {
+				log.Printf("read bundled ip2region identity: %v", err)
+			}
+		}
+	}
+	return m
+}
+
+// restore 只信任本模块写入的快照目录名，并重新核对两份数据文件。
+func (m *Manager) restore() error {
+	data, err := os.ReadFile(filepath.Join(m.root, "current"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dir, version, ok := strings.Cut(string(data), "\n")
+	if !ok || !strings.HasPrefix(dir, "snapshot-") || !filepath.IsLocal(dir) || filepath.Base(dir) != dir {
+		return errors.New("invalid ip2region snapshot name")
+	}
+	path := filepath.Join(m.root, dir)
+	var ids [2]string
+	for i, name := range names {
+		ids[i], err = localID(filepath.Join(path, name))
+		if err != nil {
+			return fmt.Errorf("read installed %s: %w", name, err)
+		}
+	}
+	if ids[0]+"-"+ids[1] != version {
+		return errors.New("ip2region snapshot checksum mismatch")
+	}
+	r, err := Open(path)
+	if err != nil {
+		if r != nil {
+			r.Close()
+		}
+		return err
+	}
+	m.active, m.dir, m.ids, m.installed = r, path, ids, true
+	return nil
+}
+
+// Lookup 读锁覆盖文件访问，确保切换时旧文件不会被正在执行的查询使用。
+func (m *Manager) Lookup(ip string) Result {
+	if m == nil {
+		return (*Resolver)(nil).Lookup(ip)
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.active.Lookup(ip)
+}
+
+// Close 等待正在安装的快照和查询完成后再关闭文件。
+func (m *Manager) Close() {
+	m.op.Lock()
+	defer m.op.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil {
+		m.active.Close()
+		m.active = nil
+	}
+}
+
+// install 在独立目录构造完整快照，先试读，再原子替换生效标记和内存查询器。
+func (m *Manager) install(ctx context.Context, files snapshot) error {
+	if err := os.MkdirAll(m.root, 0700); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(m.root, "snapshot-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if m.dir != dir {
+			removeSnapshot(dir)
+		}
+	}()
+	for i, file := range files {
+		if err := m.stage(ctx, dir, file, m.ids[i]); err != nil {
+			return err
+		}
+	}
+	next, err := Open(dir)
+	if next != nil {
+		defer func() {
+			if m.active != next {
+				next.Close()
+			}
+		}()
+	}
+	if err != nil {
+		return err
+	}
+	for _, ip := range []string{"113.92.157.29", "240e:3b7:3272:d8d0:db09:c067:8d59:539e"} {
+		if next.Lookup(ip).Region == "" {
+			return errors.New("ip2region database failed lookup validation")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ids := [2]string{files[0].SHA, files[1].SHA}
+	marker := filepath.Join(dir, "ready")
+	if err := os.WriteFile(marker, []byte(filepath.Base(dir)+"\n"+ids[0]+"-"+ids[1]), 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(marker, filepath.Join(m.root, "current")); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	old, prev, installed := m.active, m.dir, m.installed
+	m.active, m.dir, m.ids, m.installed = next, dir, ids, true
+	m.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if installed {
+		removeSnapshot(prev)
+	}
+	return nil
+}
+
+// stage 未变化的库从本机复制，变化的库按确定的 Git blob 下载，两者都校验内容。
+func (m *Manager) stage(ctx context.Context, dir string, file remoteFile, current string) error {
+	var src io.ReadCloser
+	var err error
+	if current == file.SHA {
+		src, err = os.Open(filepath.Join(m.dir, file.Name))
+	} else {
+		src, err = m.get(ctx, "/git/blobs/"+file.SHA, "application/vnd.github.raw+json")
+	}
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(filepath.Join(dir, file.Name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	id, err := blobID(src, file.Size, dst)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if err = errors.Join(err, dst.Close()); err != nil {
+		return err
+	}
+	if id != file.SHA {
+		return fmt.Errorf("ip2region checksum mismatch for %s", file.Name)
+	}
+	return nil
+}
+
+// removeSnapshot 仅清理服务创建的文件，不递归删除目录中的其他内容。
+func removeSnapshot(dir string) {
+	for _, name := range []string{names[0], names[1], "ready", ""} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("remove old ip2region file: %v", err)
+		}
+	}
+}

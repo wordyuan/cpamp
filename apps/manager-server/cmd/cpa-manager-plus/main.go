@@ -26,6 +26,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/command/usagecompact"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/config"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/httpapi"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ipregion"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/processlock"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/security"
@@ -190,6 +191,10 @@ func runServer() {
 	}
 
 	serverApp := httpapi.New(cfg, db, manager)
+	// 本地更新保存在数据卷中，首次启动或快照损坏时回退到镜像内置库。
+	regions := ipregion.NewManager(strings.TrimSpace(os.Getenv("CPAMP_IP2REGION_DIR")), cfg.DataDir)
+	defer regions.Close()
+	serverApp.AppContext().MonitoringService.IPRegions = regions
 	serverApp.AppContext().DatabaseMaintenance = walMaintenance
 	recoveryCtx, cancelRecovery := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := serverApp.AppContext().CodexInspectionService.Recover(recoveryCtx); err != nil {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/codexquota"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ipregion"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/pricing"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/usagehourly"
 	monitoringrollup "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/usagemonitoring"
@@ -44,6 +45,7 @@ const (
 
 type Service struct {
 	TrustedProxyIP   netip.Addr
+	IPRegions        *ipregion.Manager
 	store            *store.Store
 	hourlyReader     *usagehourly.Reader
 	monitoringReader *monitoringrollup.Reader
@@ -768,6 +770,8 @@ type AccountModelStatRow struct {
 }
 
 type ClientIPStatRow struct {
+	Region              string                `json:"region,omitempty"`
+	ISP                 string                `json:"isp,omitempty"`
 	ClientIP            string                `json:"client_ip"`
 	Calls               int64                 `json:"calls"`
 	SuccessCalls        int64                 `json:"success_calls"`
@@ -1598,7 +1602,7 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		response.APIKeyStats = buildAPIKeyStats(apiKeyStats, prices)
 	}
 	if req.Include.ClientIPStats {
-		response.ClientIPStats = buildClientIPStats(clientIPStats, prices)
+		response.ClientIPStats = s.buildClientIPStats(clientIPStats, prices)
 	}
 	filterOptionsDerived := false
 	if req.Include.FilterSelectors {
@@ -4164,7 +4168,8 @@ type clientIPStatAccumulator struct {
 	latencySamples int64
 }
 
-func buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
+// 先合并同一 IP 的模型和计费分组，每个地址只查询一次归属地和运营商。
+func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
 	grouped := map[string]*clientIPStatAccumulator{}
 	for _, stat := range stats {
 		entry := grouped[stat.ClientIP]
@@ -4211,6 +4216,8 @@ func buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store
 
 	result := make([]ClientIPStatRow, 0, len(grouped))
 	for _, entry := range grouped {
+		location := s.IPRegions.Lookup(entry.row.ClientIP)
+		entry.row.Region, entry.row.ISP = location.Region, location.ISP
 		entry.row.SuccessRate = ratio(entry.row.SuccessCalls, entry.row.Calls)
 		entry.row.Models = sortedAccountModelStats(entry.models)
 		if entry.latencySamples > 0 {

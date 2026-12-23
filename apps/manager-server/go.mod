@@ -3,6 +3,8 @@ module github.com/seakee/cpa-manager-plus/apps/manager-server
 go 1.26.12
 
 require (
+	github.com/hashicorp/golang-lru/v2 v2.0.7
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261223054302-6a53f6acfca7
 	golang.org/x/sys v0.44.0
 	modernc.org/sqlite v1.46.1
 )

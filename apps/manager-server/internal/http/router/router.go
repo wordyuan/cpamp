@@ -11,6 +11,7 @@ import (
 	codexinspectioncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/codexinspection"
 	dashboardcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/dashboard"
 	healthcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/health"
+	ipregioncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/ipregion"
 	managerconfigcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/managerconfig"
 	modelpricecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/modelprice"
 	monitoringcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/monitoring"
@@ -45,6 +46,10 @@ func New(appCtx *app.Context) http.Handler {
 	panelHandler := &panelcontroller.Handler{App: appCtx}
 
 	mux := http.NewServeMux()
+	// IP 库更新与程序版本检查独立，两个入口均要求面板授权。
+	regions := &ipregioncontroller.Handler{App: appCtx}
+	mux.HandleFunc("/usage-service/ipregion/check", middleware.WithCORS(appCtx.Config, regions.Handle))
+	mux.HandleFunc("/usage-service/ipregion/update", middleware.WithCORS(appCtx.Config, regions.Handle))
 	updates := &updatecheckcontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/updates", middleware.WithCORS(appCtx.Config, updates.Handle))
 	mux.HandleFunc("/usage-service/updates/", middleware.WithCORS(appCtx.Config, updates.Handle))
