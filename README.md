@@ -207,6 +207,18 @@ Recommended CPA version: `v7.3.4+`. The HTTP usage queue needs `v6.10.8+`.
 
 ## Data, Privacy, And Security
 
+### Client IP filtering and rollback
+
+After HTTP starts listening, this fork builds a SQLite expression index using the same `USAGE_TRUSTED_PROXY_IP` rules as the request filters. Initial creation and changes to the trusted proxy, including its removal, scan historical events and hold a write lock. This can delay collector startup. Unchanged configurations reuse the index. If creation fails, the server logs the error and queries still resolve addresses using the current configuration.
+
+**Before switching to an upstream image**, stop Manager Server, back up the data directory and run the following command with this fork’s image. With a trusted proxy, the index depends on a SQLite function provided by this fork. Versions without the function may fail to write events. Merging upstream changes into this fork requires no cleanup.
+
+```bash
+docker compose run --rm --no-deps cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path /data/usage.sqlite
+```
+
+For native installs, run `cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path <database-path>`. This option removes only this fork’s client IP index. Switch versions immediately after success. Restarting this fork recreates the index.
+
 ### Client IP location
 
 Usage Analytics looks up distinct client IPs locally with [ip2region](https://github.com/lionsoul2014/ip2region). A badge next to the location shows the ISP when available. Both the approximate location and ISP may refer to a proxy exit. Lookups never send IPs to a third party or change stored events.

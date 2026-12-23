@@ -205,6 +205,18 @@ docker run -d \
 
 ## 数据、隐私与安全
 
+### 客户端 IP 筛选与回退
+
+本分支在 HTTP 开始监听后，按 `USAGE_TRUSTED_PROXY_IP` 的解析规则为请求明细建立 SQLite 表达式索引。首次创建或更换、取消可信代理时，建索引会扫描历史记录并占用写锁，可能推迟采集器启动。配置不变时复用索引。建索引失败会记录日志，筛选仍按当前配置解析原始记录。
+
+**切回上游镜像前**，请先停止 Manager Server，备份数据目录，再用本分支的镜像执行以下命令。启用可信代理时，索引依赖本分支的 SQLite 函数，缺少该函数的版本可能无法写入事件。普通合并上游代码并继续使用本分支时无需清理。
+
+```bash
+docker compose run --rm --no-deps cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path /data/usage.sqlite
+```
+
+原生部署使用 `cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path <数据库路径>`。该选项仅移除本分支的 IP 索引。成功后直接切换版本，重新启动本分支会自动重建索引。
+
 ### 客户端 IP 归属地
 
 「用量分析 → 客户端 IP」按汇总后的地址在本机查询 [ip2region](https://github.com/lionsoul2014/ip2region) 的 IPv4 和 IPv6 数据。归属地旁的标签显示运营商，缺少运营商信息时隐藏。使用代理时，地名和运营商可能对应代理出口。查询不会向第三方发送 IP，也不会改写历史记录。

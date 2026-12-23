@@ -13,6 +13,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/config"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/processlock"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/usageevent"
 	_ "modernc.org/sqlite"
 )
 
@@ -46,6 +47,14 @@ func Run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	// 回退上游前只移除本分支的 IP 索引，复用离线锁和库校验，跳过其他维护。
+	if opts.DropClientIPIndex {
+		if err := usageevent.DropClientIPIndex(ctx, db); err != nil {
+			return fmt.Errorf("remove client IP index: %w", err)
+		}
+		_, _ = fmt.Fprintln(stdout, "Client IP expression index is absent.")
+		return nil
+	}
 	result, err := sqliterepo.CleanupDerivedOffline(ctx, db)
 	if err != nil {
 		return fmt.Errorf("cleanup derived data: %w", err)
@@ -59,7 +68,8 @@ func Run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 }
 
 type options struct {
-	DBPath string
+	DBPath            string
+	DropClientIPIndex bool
 }
 
 func parseArgs(args []string, stderr io.Writer) (options, error) {
@@ -67,8 +77,9 @@ func parseArgs(args []string, stderr io.Writer) (options, error) {
 	fs := flag.NewFlagSet("cleanup-derived", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&opts.DBPath, "db-path", "", "SQLite database path; defaults to Manager Server config")
+	fs.BoolVar(&opts.DropClientIPIndex, "drop-client-ip-index", false, "Only remove the client IP expression index before switching to upstream")
 	fs.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus cleanup-derived [--db-path PATH]")
+		_, _ = fmt.Fprintln(stderr, "Usage: cpa-manager-plus cleanup-derived [--db-path PATH] [--drop-client-ip-index]")
 		_, _ = fmt.Fprintln(stderr, "Stop Manager Server before running this offline command.")
 		fs.PrintDefaults()
 	}

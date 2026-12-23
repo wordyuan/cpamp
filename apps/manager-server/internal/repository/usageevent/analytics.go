@@ -3395,7 +3395,7 @@ func addClientIPCondition(filter AnalyticsFilter, conditions *[]string, args *[]
 	expression := filter.ClientIPExpression()
 	// An empty filter value selects the "unknown" bucket (rows whose source
 	// did not report a client_ip). normalizeFilterValues drops empty strings,
-	// so detect it before normalizing and OR it with the IN list.
+	// so detect it before normalizing and OR it with the address predicate.
 	includesUnknown := false
 	for _, value := range values {
 		if strings.TrimSpace(value) == "" {
@@ -3405,7 +3405,11 @@ func addClientIPCondition(filter AnalyticsFilter, conditions *[]string, args *[]
 	}
 	normalized := normalizeFilterValues(values)
 	parts := make([]string, 0, 2)
-	if len(normalized) > 0 {
+	// 单 IP 用等值约束固定索引首列，明细可直接按时间和行号倒序读取。
+	if len(normalized) == 1 {
+		parts = append(parts, expression+" = ?")
+		*args = append(*args, normalized[0])
+	} else if len(normalized) > 1 {
 		encoded := encodeJSONFilterValues(normalized)
 		parts = append(parts, expression+" in (select value from json_each(?))")
 		*args = append(*args, encoded)

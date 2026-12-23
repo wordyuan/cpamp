@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,6 +86,68 @@ func TestRunFinalizesPairedAndOrphanMonitoringFTSJobs(t *testing.T) {
 	}
 	if completed != 2 || retained != 0 {
 		t.Fatalf("cleanup state = completed:%d retained:%d", completed, retained)
+	}
+}
+
+func TestCleanupDerivedCommandDropClientIPIndex(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "usage.sqlite")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UsageEvents.EnsureClientIPIndex(ctx, netip.MustParseAddr("172.22.0.1")); err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`create index keep_ip on usage_events(client_ip)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`insert into usage_events(event_hash, timestamp_ms, timestamp, model, created_at_ms, client_ip, x_forwarded_for)
+		values (printf('%064x', 1), 1, 't', 'm', 1, '172.22.0.1', '203.0.113.1')`); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--db-path", path, "--drop-client-ip-index"}
+	var stdout, stderr bytes.Buffer
+	lock, err := processlock.Acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = Run(ctx, args, &stdout, &stderr)
+	if closeErr := lock.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if !errors.Is(err, processlock.ErrLocked) {
+		t.Fatalf("locked cleanup = %v", err)
+	}
+	checkDatabase := func(want int) {
+		t.Helper()
+		var indexes, retained, events int
+		if err := db.QueryRow(`select
+			(select count(*) from sqlite_schema where type='index' and sql like '%cpamp_last_forwarded_ip%'),
+			(select count(*) from sqlite_schema where name='keep_ip'),
+			(select count(*) from usage_events where client_ip='172.22.0.1' and x_forwarded_for='203.0.113.1')`).
+			Scan(&indexes, &retained, &events); err != nil {
+			t.Fatal(err)
+		}
+		if indexes != want || retained != 1 || events != 1 {
+			t.Fatalf("IP indexes = %d (want %d), retained = %d, events = %d", indexes, want, retained, events)
+		}
+	}
+	checkDatabase(1)
+	for range 2 {
+		if err := Run(ctx, args, &stdout, &stderr); err != nil {
+			t.Fatal(err)
+		}
+		checkDatabase(0)
 	}
 }
 

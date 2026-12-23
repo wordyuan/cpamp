@@ -45,6 +45,8 @@ func PrefersEventProjection(filter AnalyticsFilter) bool {
 		len(filter.AuthFiles) > 0 ||
 		len(filter.AuthIndices) > 0 ||
 		len(filter.APIKeyHashes) > 0 ||
+		// 归档后需按 IP 统计保留明细，实际读取仍由 SupportsEventProjectionFilter 限定在原始表。
+		len(filter.ClientIPs) > 0 ||
 		len(filter.SourceHashes) > 0 ||
 		len(filter.ProjectIDs) > 0 ||
 		len(filter.RequestTypes) > 0 ||

@@ -289,6 +289,10 @@ func runServer() {
 	if err := db.RunDerivedStartupMaintenance(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("[startup] post-listen index preparation failed; continuing without blocking background workers: %v", err)
 	}
+	// 首次建索引和代理变更需扫描历史事件，放在 HTTP 监听之后、采集器开始写入之前。
+	if err := db.UsageEvents.EnsureClientIPIndex(ctx, cfg.UsageTrustedProxyIP); err != nil && ctx.Err() == nil {
+		log.Printf("[startup] client IP index preparation failed, continuing with existing query plan: %v", err)
+	}
 	if ctx.Err() == nil {
 		log.Printf("[startup] starting background workers")
 		automationRuntime.Start(ctx)

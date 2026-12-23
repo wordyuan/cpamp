@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/usage"
@@ -42,6 +43,51 @@ func TestClientIPProxyDrilldown(t *testing.T) {
 	}
 	if resp.Events == nil || resp.Events.TotalCount != 1 || len(resp.Events.Items) != 1 || resp.Events.Items[0].ClientIP != "203.0.113.2" {
 		t.Fatalf("incorrect IP drilldown: %+v", resp.Events)
+	}
+}
+
+func TestClientIPArchivedPageCountsOnlyMatchingRawEvents(t *testing.T) {
+	db := newMonitoringTestStore(t)
+	ctx := context.Background()
+	from := time.Date(2026, time.August, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	hour := time.Hour.Milliseconds()
+	events := []usage.Event{
+		monitoringEvent("archived-match", from+1000, "gpt-a", "auth-1", "src-1", false, 10, 2, 0, 0, 12, nil),
+		monitoringEvent("retained-match", from+hour+1000, "gpt-a", "auth-1", "src-1", false, 10, 2, 0, 0, 12, nil),
+		monitoringEvent("retained-other", from+hour+2000, "gpt-a", "auth-1", "src-1", false, 10, 2, 0, 0, 12, nil),
+	}
+	for i := range events {
+		events[i].AccountSnapshot = "user@example.com"
+		events[i].AuthFileSnapshot = "user.json"
+		events[i].ClientIP = "172.22.0.1"
+		events[i].XForwardedFor = "203.0.113.1"
+	}
+	events[2].XForwardedFor = "203.0.113.2"
+	if _, err := db.InsertEvents(ctx, events); err != nil {
+		t.Fatal(err)
+	}
+	catchUpMonitoringArchiveDeleteReadiness(t, ctx, db)
+	archiveMonitoringEventsThrough(t, ctx, db, from+hour)
+
+	svc := New(db, true)
+	svc.TrustedProxyIP = netip.MustParseAddr("172.22.0.1")
+	resp, err := svc.Analytics(ctx, Request{
+		FromMS:  from,
+		ToMS:    from + 2*hour,
+		Filters: Filters{ClientIPs: []string{"203.0.113.1"}},
+		Include: Include{Summary: true, SummaryProfile: "compact", EventsPage: &EventsPage{Limit: 10}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Coverage == nil || resp.Coverage.RawDeletedEventCount != 1 || resp.Coverage.RawEventCount != 2 {
+		t.Fatalf("unexpected coverage: %+v", resp.Coverage)
+	}
+	if resp.Events == nil || len(resp.Events.Items) != 1 || resp.Events.Items[0].EventHash != testCanonicalHash("retained-match") {
+		t.Fatalf("unexpected retained page: %+v", resp.Events)
+	}
+	if resp.Events.TotalCount != 1 {
+		t.Fatalf("filtered total count = %d, want 1", resp.Events.TotalCount)
 	}
 }
 
