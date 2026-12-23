@@ -368,7 +368,9 @@ describe('RealtimeEventsPanel', () => {
     const markup = renderPanel(baseRow({ reasoningTokens: 0 }));
 
     expect(markup).toContain('<colgroup>');
-    expect(markup.match(/<col\b/g)).toHaveLength(13);
+    expect(markup.match(/<col\b/g)).toHaveLength(14);
+    expect(markup.match(/<th\b/g)).toHaveLength(14);
+    expect(markup.match(/<td\b/g)).toHaveLength(14);
     expect(
       markup.match(new RegExp(`class="[^"]*${styles.realtimeSettingValue}[^"]*">-</span>`, 'g'))
     ).toHaveLength(2);
@@ -1044,10 +1046,13 @@ describe('RealtimeEventsPanel', () => {
       expect(maskedMarkup).not.toContain(value);
       expect(fullMarkup).toContain(value);
     }
-    expect(maskedMarkup).toContain('<th>Source / API Key</th><th>Client IP/Session ID (i18n)</th>');
+    expect(maskedMarkup).toContain(
+      '<th>Source / API Key</th><th>Client IP</th><th>Session ID (i18n)</th>'
+    );
     const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
     expect(maskedMarkup).toContain(`${ipCell}***</td>`);
     expect(fullMarkup).toContain(`${ipCell}192.0.2.10</td>`);
+    expect(fullMarkup).toContain(`<td class="${styles.monoCell} ${styles.realtimeSessionId}">—</td>`);
     expect(maskedMarkup).not.toContain('Request metadata');
     expect(fullMarkup).toContain(`<details class="${styles.realtimeRequestMetadata}">`);
     expect(fullMarkup).toContain('<summary>Request metadata</summary>');
@@ -1067,19 +1072,18 @@ describe('RealtimeEventsPanel', () => {
     expect(renderPanel(baseRow({ clientIp: '' }), full)).toContain(`${ipCell}—</td>`);
   });
 
-  it('shows the full session ID as plain text under the IP only in full mode', () => {
+  it('shows the full session ID in its own column only in full mode', () => {
     const sessionId = '01234567-abcd-1234-1234-abcdef098765';
     const row = baseRow({ clientIp: '192.0.2.10', sessionId });
     const masked = renderPanel(row);
     expect(masked).not.toContain(sessionId);
-    expect(masked).not.toContain(styles.realtimeSessionId);
+    const sessionCell = `<td class="${styles.monoCell} ${styles.realtimeSessionId}">`;
+    expect(masked).toContain(`${sessionCell}***</td>`);
 
     const full = renderPanel(row, { accountDisplayMode: 'full' });
     expect(full).not.toContain('Request metadata');
     const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
-    expect(full).toContain(
-      `${ipCell}192.0.2.10<span class="${styles.realtimeSessionId}">${sessionId}</span></td>`
-    );
+    expect(full).toContain(`${ipCell}192.0.2.10</td>${sessionCell}${sessionId}</td>`);
   });
 
   it('formats request metadata fields using i18n translation functions in full mode', () => {

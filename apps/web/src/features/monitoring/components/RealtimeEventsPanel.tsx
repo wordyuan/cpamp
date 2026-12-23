@@ -1126,11 +1126,13 @@ export function RealtimeEventsPanel({
             <col />
             <col />
             <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
               <th>{sourceApiKeyLabel}</th>
-              <th>{t('monitoring.client_ip')}/{t('monitoring.session_id')}</th>
+              <th>{t('monitoring.client_ip')}</th>
+              <th>{t('monitoring.session_id')}</th>
               <th>{t('monitoring.column_model')}</th>
               <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{recentStatusLabel}</th>
@@ -1229,9 +1231,9 @@ export function RealtimeEventsPanel({
                   </td>
                   <td className={`${styles.monoCell} ${styles.realtimeClientIp}`}>
                     {accountDisplayMode === 'full' ? sourceDisplay.clientIp || '—' : '***'}
-                    {sourceDisplay.sessionId && (
-                      <span className={styles.realtimeSessionId}>{sourceDisplay.sessionId}</span>
-                    )}
+                  </td>
+                  <td className={`${styles.monoCell} ${styles.realtimeSessionId}`}>
+                    {accountDisplayMode === 'full' ? sourceDisplay.sessionId || '—' : '***'}
                   </td>
                   <td>
                     <div
@@ -1404,7 +1406,7 @@ export function RealtimeEventsPanel({
             })}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={13}>{emptyState}</td>
+                <td colSpan={14}>{emptyState}</td>
               </tr>
             ) : null}
           </tbody>
