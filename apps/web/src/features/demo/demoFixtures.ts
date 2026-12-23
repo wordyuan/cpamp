@@ -31,6 +31,8 @@ import type {
   CodexInspectionRunResult,
   CodexInspectionStoredLogEntry,
 } from '@/features/monitoring/codexInspection';
+import { buildUsageDetailsFromAnalyticsEvents } from '@/features/monitoring/model/analyticsAdapters';
+import { calculateCost } from '@/utils/usage';
 import { formatActionLabel } from '@/features/monitoring/model/codexInspectionPresentation';
 import type { AuthFileItem, AuthFilesResponse } from '@/types/authFile';
 import type { PluginListResponse, PluginStoreResponse } from '@/types/plugin';
@@ -1889,6 +1891,89 @@ const dashboardBase = (inputNow = now()): DashboardSummaryResponse => {
       },
     ],
   };
+};
+
+// 使用文档示例地址，按事件顺序分配，翻页和按 IP 查看明细时地址保持一致。
+const demoClientIPs = [
+  '203.0.113.26', '198.51.100.8', '192.0.2.17', '2001:db8:42::7',
+  '203.0.113.26', '192.0.2.81', '198.51.100.37', '203.0.113.90',
+  '2001:db8:10::32', '198.51.100.8', '203.0.113.144', '192.0.2.205',
+  '203.0.113.26',
+];
+
+// IP 排行和请求明细共用筛选范围，在分页前汇总，避免只统计第一页。
+const buildDemoClientIPAnalytics = (
+  events: DemoMonitoringEventRow[],
+  request: MonitoringAnalyticsRequest,
+  analyticsNow: number
+) => {
+  const details = buildUsageDetailsFromAnalyticsEvents(events);
+  const rows = events.map((event, index) => ({
+    ...event,
+    model: details[index].__modelName || event.model,
+    cost: calculateCost(details[index], demoModelPrices.prices),
+  }));
+
+  // 同一套事件指标用于页头、每个 IP 和该 IP 下的模型明细。
+  const summarize = (items: typeof rows) => {
+    const failures = items.filter((item) => item.failed).length;
+    const latencies = items.flatMap((item) => item.latency_ms === null ? [] : [item.latency_ms]);
+    return {
+      calls: items.length,
+      success_calls: items.length - failures,
+      failure_calls: failures,
+      success_rate: safeRate(items.length - failures, items.length),
+      input_tokens: items.reduce((sum, item) => sum + item.input_tokens, 0),
+      output_tokens: items.reduce((sum, item) => sum + item.output_tokens, 0),
+      reasoning_tokens: items.reduce((sum, item) => sum + item.reasoning_tokens, 0),
+      cached_tokens: items.reduce((sum, item) => sum + item.cached_tokens, 0),
+      cache_read_tokens: items.reduce((sum, item) => sum + item.cache_read_tokens, 0),
+      cache_creation_tokens: items.reduce((sum, item) => sum + item.cache_creation_tokens, 0),
+      total_tokens: items.reduce((sum, item) => sum + item.total_tokens, 0),
+      cost: items.reduce((sum, item) => sum + item.cost, 0),
+      average_latency_ms: latencies.length
+        ? Math.round(latencies.reduce((sum, value) => sum + value, 0) / latencies.length)
+        : null,
+      last_seen_ms: Math.max(0, ...items.map((item) => item.timestamp_ms)),
+    };
+  };
+
+  const { calls, cost, last_seen_ms: _lastSeen, ...metrics } = summarize(rows);
+  const recent = rows.filter((row) => row.timestamp_ms >= analyticsNow - 30 * minute);
+  const rangeDays = Math.max(1, Math.ceil((analyticsNow - request.from_ms) / day));
+  const summary = {
+    ...metrics,
+    total_calls: calls,
+    total_cost: cost,
+    average_cost_per_call: safeRate(cost, calls),
+    zero_token_calls: 0,
+    rpm_30m: recent.length / 30,
+    tpm_30m: recent.reduce((sum, row) => sum + row.total_tokens, 0) / 30,
+    avg_daily_requests: Math.round(calls / rangeDays),
+    avg_daily_tokens: Math.round(metrics.total_tokens / rangeDays),
+    approx_tasks: calls,
+    approx_task_failures: metrics.failure_calls,
+    approx_task_success_rate: metrics.success_rate,
+    zero_token_models: [],
+  };
+  if (!request.include?.client_ip_stats) return { summary };
+
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const ip = row.client_ip ?? '';
+    const group = groups.get(ip) ?? [];
+    group.push(row);
+    groups.set(ip, group);
+  }
+  const client_ip_stats = Array.from(groups, ([client_ip, items]) => ({
+    client_ip,
+    ...summarize(items),
+    models: Array.from(new Set(items.map((item) => item.model)), (model) => ({
+      model,
+      ...summarize(items.filter((item) => item.model === model)),
+    })),
+  }));
+  return { summary, client_ip_stats };
 };
 
 const paginateDemoEvents = (
@@ -4446,6 +4531,12 @@ const buildMonitoringAnalytics = (
       return {
         request_id: `demo-request-${String(index + 1).padStart(3, '0')}`,
         event_hash: `demo-event-${String(index + 1).padStart(3, '0')}`,
+        session_id: `019c078b-7194-7fbd-a732-${String(index + 1).padStart(12, '0')}`,
+        user_agent: index % 2 === 0
+          ? 'Demo Desktop/1.0 (Windows 11; x86_64) demo-client/1.2.0'
+          : 'Demo CLI/2.1 (Linux; arm64)',
+        generate: true,
+        stream: index % 3 !== 0,
         timestamp_ms: timestampMs,
         model: profile.model,
         endpoint: profile.endpoint,
@@ -4511,10 +4602,36 @@ const buildMonitoringAnalytics = (
     }),
   ];
 
+  // 保留缺少请求元数据的旧版示例，用于演示“未知 IP”分组。
+  events.forEach((event, index) => {
+    if (event.request_id === 'demo-deepseek-reasoning-low') return;
+    const ip = demoClientIPs[index % demoClientIPs.length];
+    event.client_ip = ip;
+    event.x_forwarded_for = index % 4 === 0 ? `${ip}, 192.0.2.254` : ip;
+  });
+
   const credentialFilters = buildDemoCredentialFilters(request);
-  const scopedEvents = credentialFilters
-    ? events.filter((event) => matchesDemoCredentialFilters(event, credentialFilters))
-    : events;
+  const filters = request?.filters;
+  const ipScope = request?.include?.client_ip_stats || filters?.client_ips?.length;
+  const scopedEvents = events.filter((event) => {
+    if (credentialFilters && !matchesDemoCredentialFilters(event, credentialFilters)) return false;
+    if (!ipScope) return true;
+    if (request && event.timestamp_ms < request.from_ms) return false;
+    if (filters?.client_ips?.length && !filters.client_ips.includes(event.client_ip ?? '')) return false;
+    if (filters?.models?.length && !filters.models.includes(event.analytics_model ?? event.model)) return false;
+    if (filters?.providers?.length && !filters.providers.includes(event.auth_provider_snapshot)) return false;
+    if (filters?.api_key_hashes?.length && !filters.api_key_hashes.includes(event.api_key_hash)) return false;
+    if (filters?.failed_only && !event.failed) return false;
+    if (filters?.include_failed === false && event.failed) return false;
+    if (filters?.min_latency_ms && (event.latency_ms ?? 0) < filters.min_latency_ms) return false;
+    const cacheHit = event.cache_read_tokens > 0 || event.cached_tokens > 0;
+    if (filters?.cache_status === 'hit' && !cacheHit) return false;
+    if (filters?.cache_status === 'miss' && cacheHit) return false;
+    return true;
+  });
+  const ipAnalytics = ipScope && request
+    ? buildDemoClientIPAnalytics(scopedEvents, request, analyticsNow)
+    : undefined;
 
   const recentFailureLimit =
     typeof request?.include?.recent_failures === 'number'
@@ -4693,7 +4810,8 @@ const buildMonitoringAnalytics = (
   return {
     generated_at_ms: analyticsNow,
     granularity: 'day',
-    summary: {
+    client_ip_stats: ipAnalytics?.client_ip_stats,
+    summary: ipAnalytics?.summary ?? {
       total_calls: summaryCalls,
       success_calls: summarySuccess,
       failure_calls: summaryFailures,
@@ -5957,7 +6075,10 @@ const filterDemoMonitoringAnalyticsByCredential = (
 
   return {
     ...response,
-    summary,
+    // IP 范围已按实际事件汇总，不能再用整份凭证总量覆盖。
+    summary: request?.include?.client_ip_stats || request?.filters?.client_ips?.length
+      ? response.summary
+      : summary,
     account_stats: accountStats,
     credential_stats: credentialStats,
     credential_timeline: credentialTimeline,

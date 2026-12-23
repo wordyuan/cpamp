@@ -625,6 +625,45 @@ describe('DemoPage', () => {
     );
   });
 
+  it('builds client IP rankings and model totals before paging demo requests', () => {
+    const now = Date.now();
+    const request = {
+      from_ms: now - 24 * 60 * 60 * 1000,
+      to_ms: now,
+      now_ms: now,
+      include: { client_ip_stats: true, events_page: { limit: 3 } },
+    };
+    const data = getDemoMonitoringAnalytics(request);
+    const stats = data.client_ip_stats ?? [];
+    expect(stats.length).toBeGreaterThan(8);
+    expect(stats.some((row) => row.client_ip.includes(':'))).toBe(true);
+    expect(stats.some((row) => row.client_ip === '')).toBe(true);
+    expect(data.events?.items).toHaveLength(3);
+    expect(data.summary?.total_cost).toBeGreaterThan(0);
+    expect(stats.reduce((sum, row) => sum + row.cost, 0)).toBeCloseTo(data.summary!.total_cost);
+    expect(stats.reduce((sum, row) => sum + row.calls, 0)).toBe(data.events?.total_count);
+    expect(stats.reduce((sum, row) => sum + row.total_tokens, 0)).toBe(data.summary?.total_tokens);
+
+    for (const row of stats) {
+      expect(row.models?.reduce((sum, model) => sum + model.calls, 0)).toBe(row.calls);
+      const filtered = getDemoMonitoringAnalytics({
+        ...request,
+        filters: { client_ips: [row.client_ip] },
+        include: { events_page: { limit: 100 } },
+      });
+      expect(filtered.summary?.total_calls).toBe(row.calls);
+      expect(filtered.events?.items).toHaveLength(row.calls);
+      expect(filtered.events?.items.every((event) => (event.client_ip ?? '') === row.client_ip)).toBe(true);
+    }
+    const empty = getDemoMonitoringAnalytics({
+      ...request,
+      filters: { client_ips: ['192.0.2.250'] },
+    });
+    expect(empty.client_ip_stats).toEqual([]);
+    expect(empty.events?.items).toEqual([]);
+    expect(empty.summary?.total_calls).toBe(0);
+  });
+
   it('keeps morning monitoring events inside the request clock and exposes model identities', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-06-29T10:00:00+08:00'));
@@ -758,12 +797,16 @@ describe('DemoPage', () => {
     // 验证 full 模式暴露 request metadata，masked 模式隐藏
     const mockT = ((key: string) => key) as unknown as TFunction;
     const fullSourceDisplay = buildRealtimeSourceDisplay(rows[0], mockT, 'full');
-    expect(fullSourceDisplay.requestMetadataTitle).toContain('demo-session-model-mismatch');
+    expect(fullSourceDisplay.clientIp).toBe(mismatchEvent?.client_ip);
+    expect(fullSourceDisplay.sessionId).toBe('demo-session-model-mismatch');
+    expect(fullSourceDisplay.requestMetadataTitle).not.toContain('demo-session-model-mismatch');
     expect(fullSourceDisplay.requestMetadataTitle).toContain('demo-parent-session');
     expect(fullSourceDisplay.requestMetadataTitle).toContain('monitoring.generate: common.yes');
     expect(fullSourceDisplay.requestMetadataTitle).toContain('monitoring.stream: common.no');
 
     const maskedSourceDisplay = buildRealtimeSourceDisplay(rows[0], mockT, 'masked');
+    expect(maskedSourceDisplay.clientIp).toBe('');
+    expect(maskedSourceDisplay.sessionId).toBe('');
     expect(maskedSourceDisplay.requestMetadataTitle).toBe('');
   });
 
