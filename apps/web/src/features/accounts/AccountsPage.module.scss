@@ -634,8 +634,7 @@
     margin-left: 2px;
   }
 
-  .accountPriorityButton,
-  .accountWeightMeta {
+  .accountPriorityButton {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -648,9 +647,6 @@
     border: 1px solid color-mix(in srgb, var(--accounts-border) 80%, transparent);
     background: var(--accounts-surface);
     color: var(--accounts-muted);
-  }
-
-  .accountPriorityButton {
     cursor: pointer;
     transition:
       border-color 0.14s ease,

@@ -235,7 +235,7 @@ import {
 import { resolveAccountQuotaWindowUsageAndForecast } from '@/features/accounts/model/accountQuotaWindowUsagePresentation';
 import { formatCompactNumber, formatCompactUsd, formatUsd } from '@/utils/usage';
 import { resolveCredentialIdentity } from '@/utils/authFileCredentialIdentity';
-import { getCredentialWeightComparisonValue } from '@/utils/credentialWeight';
+import { AccountWeightEditor } from './components/AccountWeightEditor';
 import {
   getAuthFileCodexInspectionKeyForFile,
   getAuthFileCodexInspectionKeyForIdentity,
@@ -11223,9 +11223,6 @@ export function AccountsPage() {
   };
 
   const resolveAccountRowContext = (row: AccountRow) => {
-    // 仅未配置时使用默认权重 1，保留显式的 0，非法值用占位符标示。
-    const weight = getCredentialWeightComparisonValue(row.raw.weight);
-    const weightLabel = `${t('accounts.config_weight_label')} ${weight === 'invalid' ? '—' : (weight ?? 1)}`;
     const recommendation = recommendationBySelectionKey.get(row.selectionKey) ?? null;
     const accountHistory = verifiedAccountHistoryByRowKey.get(row.selectionKey) ?? null;
     const quotaWindows =
@@ -11313,7 +11310,15 @@ export function AccountsPage() {
       subscriptionPresentation,
       codexResetCreditsCount,
       hasCodexResetCredits,
-      weightLabel,
+      // 切换连接后丢弃未提交的编辑，避免写到同名凭证。
+      weightEditor: (
+        <AccountWeightEditor
+          key={connectionFingerprint}
+          row={row}
+          disabled={disableControls || batchFieldsUpdating || configurationSaving}
+          patchFields={batchPatchFields}
+        />
+      ),
       providerIcon,
       quotaEmptyLabel,
       quotaWindowTitle,
@@ -11701,7 +11706,7 @@ export function AccountsPage() {
                           {t('accounts.col_priority')} {ctx.item.identity.priority}
                         </button>
                       )}
-                      <span className={styles.accountWeightMeta}>{ctx.weightLabel}</span>
+                      {ctx.weightEditor}
                     </div>
                   </div>
 
@@ -12128,7 +12133,7 @@ export function AccountsPage() {
                           {t('accounts.col_priority')} {ctx.item.identity.priority}
                         </button>
                       )}
-                      <span className={styles.accountWeightMeta}>{ctx.weightLabel}</span>
+                      {ctx.weightEditor}
                     </div>
                   </div>
 

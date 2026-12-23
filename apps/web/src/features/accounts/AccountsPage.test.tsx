@@ -18690,6 +18690,63 @@ describe('AccountsPage replacement flows', () => {
     );
   });
 
+  describe('inline weight editing', () => {
+    const startEditing = (renderer: ReactTestRenderer, key: string) => {
+      const trigger = renderer.root.findByProps({ 'data-account-weight-trigger': key });
+      const stopPropagation = vi.fn();
+      act(() => trigger.props.onClick({ stopPropagation }));
+      expect(stopPropagation).toHaveBeenCalled();
+      return renderer.root.findByProps({ 'data-account-weight-input': key });
+    };
+
+    it.each([
+      ['0', 0],
+      ['-3', 0],
+      ['25', 25],
+      ['', null],
+    ])('saves "%s" on blur without changing priority', async (value, expected) => {
+      const file = { ...makeCodexFile('weight.json', 'auth-weight', 'a@example.com'), weight: 8 };
+      mocks.files = [file];
+      const renderer = await renderAccountsPage();
+      const input = startEditing(renderer, getAuthFileSelectionKey(file));
+      expect(input.props.defaultValue).toBe('8');
+      const blur = vi.fn();
+      act(() => input.props.onKeyDown({
+        key: 'Enter', nativeEvent: {}, currentTarget: { blur },
+        stopPropagation: vi.fn(), preventDefault: vi.fn(),
+      }));
+      expect(blur).toHaveBeenCalled();
+      await act(async () => {
+        input.props.onBlur({ currentTarget: { value } });
+        input.props.onBlur({ currentTarget: { value } });
+      });
+      expect(mocks.batchPatchFields).toHaveBeenCalledTimes(1);
+      expect(mocks.batchPatchFields).toHaveBeenCalledWith(
+        [getAuthFilePatchTarget(file)], { weight: expected }
+      );
+    });
+
+    it('does not save invalid, unchanged, or cancelled weights', async () => {
+      const renderer = await renderAccountsPage();
+      const key = getAuthFileSelectionKey(mocks.files[0]);
+      for (const value of ['', '1.5', '1000001']) {
+        const input = startEditing(renderer, key);
+        act(() => input.props.onBlur({ currentTarget: { value } }));
+      }
+      expect(mocks.showNotification).toHaveBeenCalledWith(
+        expect.stringContaining('auth_files.weight_error_maximum'), 'error'
+      );
+      const input = startEditing(renderer, key);
+      act(() => {
+        input.props.onKeyDown({
+          key: 'Escape', nativeEvent: {}, stopPropagation: vi.fn(), preventDefault: vi.fn(),
+        });
+        input.props.onBlur({ currentTarget: { value: '7' } });
+      });
+      expect(mocks.batchPatchFields).not.toHaveBeenCalled();
+    });
+  });
+
   describe('inline priority editing', () => {
     it('enters inline editing on priority click and saves valid change on blur', async () => {
       const renderer = await renderAccountsPage();
@@ -19301,6 +19358,10 @@ describe('AccountsPage replacement flows', () => {
       expect(cardText).toContain('生产备用账号');
       expect(cardText).toContain('accounts.col_priority 50');
       expect(cardText).toContain('accounts.config_weight_label 7');
+      const weightButton = cards[0].findByProps({
+        'data-account-weight-trigger': getAuthFileSelectionKey(mocks.files[0]),
+      });
+      expect(weightButton.props.disabled).toBeFalsy();
       expect(
         cards[0].findAllByProps({
           'data-account-priority-trigger': getAuthFileSelectionKey(mocks.files[0]),
