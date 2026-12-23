@@ -709,26 +709,35 @@
   }
 
   .table.realtimeTable {
-    --realtime-col-source: calc(24% - var(--realtime-col-client-ip));
-    --realtime-col-client-ip: max(7.5%, 125px);
-    --realtime-col-session-id: 10%;
-    --realtime-col-model: 11%;
-    --realtime-col-effort: 7%;
-    --realtime-col-recent: 5%;
-    --realtime-col-status: 5%;
-    --realtime-col-success-rate: 5.2%;
-    --realtime-col-total-calls: 4%;
-    --realtime-col-tps: 4.6%;
-    --realtime-col-latency: 7%;
-    --realtime-col-time: 6.2%;
-    --realtime-col-usage: 6%;
-    --realtime-col-cost: 5%;
+    // 固定表格布局下，API Key 和模型平分余量，避免在列宽中混算百分比和长度。
+    --realtime-col-source: auto;
+    --realtime-col-client-ip: calc(15ch + 16px);
+    --realtime-col-session-id: calc(18ch + 18px);
+    --realtime-col-model: auto;
+    --realtime-col-effort: 100px;
+    --realtime-col-recent: 74px;
+    --realtime-col-status: 76px;
+    --realtime-col-success-rate: 76px;
+    --realtime-col-total-calls: 68px;
+    --realtime-col-tps: 64px;
+    --realtime-col-latency: 102px;
+    --realtime-col-time: 88px;
+    --realtime-col-usage: 110px;
+    --realtime-col-cost: 82px;
 
     min-width: 1400px;
     border-collapse: separate;
     border-spacing: 0 8px;
     background: transparent;
     table-layout: fixed;
+  }
+
+  .table.realtimeTable:lang(en),
+  .table.realtimeTable:lang(ru) {
+    --realtime-col-effort: 136px;
+    --realtime-col-status: 86px;
+    --realtime-col-latency: 124px;
+    min-width: 1470px;
   }
 
   .realtimeTable col:nth-child(1) {
@@ -792,16 +801,34 @@
     padding-inline: 8px;
   }
 
+  .table.realtimeTable thead th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .realtimeTable .recentStatusCell {
+    min-width: 0;
+  }
+
+  // 列与内容使用相同的等宽字体，按最长 IPv4 一行、标准 UUID 两行计算。
+  .realtimeTable col:nth-child(2),
+  .realtimeTable .realtimeClientIp {
+    font-size: 12px;
+  }
+
+  .realtimeTable col:nth-child(3),
+  .realtimeTable .realtimeSessionId {
+    font-size: 11px;
+  }
+
   .realtimeTable .realtimeClientIp,
   .realtimeTable .realtimeSessionId {
-    font-size: 12px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
 
   .realtimeTable .realtimeSessionId {
     color: var(--monitor-muted);
-    font-size: 11px;
     line-height: 1.4;
     word-break: break-all;
   }
@@ -1265,6 +1292,8 @@
     white-space: pre-wrap;
   }
 
+  .realtimeTable col:nth-child(2),
+  .realtimeTable col:nth-child(3),
   .monoCell {
     font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
