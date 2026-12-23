@@ -314,12 +314,15 @@
   }
 }
 
-.batchHeading {
+.routingTitle {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
-  min-width: 0;
+  gap: 6px;
+
+  strong {
+    color: var(--accounts-primary);
+    overflow-wrap: anywhere;
+  }
 }
 
 .batchSummary {
@@ -5737,24 +5740,6 @@
   min-width: 0;
 }
 
-.routingBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  max-width: 100%;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--accounts-muted);
-  background: var(--accounts-muted-surface);
-
-  strong {
-    overflow-wrap: anywhere;
-    color: var(--accounts-primary);
-  }
-}
-
 .controlsTabsRow > .headerActions {
   flex: 0 0 auto;
   justify-content: flex-end;
@@ -6691,11 +6676,8 @@
   }
 
   // 未进入选择模式时仍保留列表标题栏中的调度策略。
-  .batchBarIdle {
-    .batchSummary,
-    .batchActions {
-      display: none;
-    }
+  .batchBarIdle .batchActions {
+    display: none;
   }
 
   .batchBar {

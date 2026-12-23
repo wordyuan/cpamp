@@ -18702,6 +18702,7 @@ describe('AccountsPage replacement flows', () => {
       'data-account-weight-trigger': getAuthFileSelectionKey(file),
     });
     expect(treeText(renderer)).toContain('accounts.strategy_unavailable');
+    expect(treeText(renderer)).toContain('accounts.strategy_unknown_hint');
     expect(weight().props['data-weight-state']).toBeUndefined();
 
     for (const [strategy, label, state] of [
@@ -18713,10 +18714,31 @@ describe('AccountsPage replacement flows', () => {
       mocks.routingStrategy = strategy;
       await act(async () => renderer.update(<AccountsPage />));
       expect(treeText(renderer)).toContain(label);
+      expect(treeText(renderer)).toContain(state ? label + '_hint' : 'accounts.strategy_unknown_hint');
       expect(weight().props['data-weight-state']).toBe(state);
       if (state) expect(weight().props.title).toBe(`accounts.weight_${state}`);
       expect(weight().props.disabled).toBeFalsy();
     }
+  });
+
+  it('replaces the strategy with the selection summary until selection mode ends', async () => {
+    mocks.files = [makeCodexFile('one.json', 'auth-one', 'one@example.com')];
+    mocks.routingStrategy = 'rr';
+    const renderer = await renderAccountsPage();
+    expect(treeText(renderer)).not.toContain('accounts.selected_count');
+
+    await act(async () => {
+      findHostButtonByText(renderer, 'accounts.selection_mode_enter').props.onClick();
+    });
+    expect(treeText(renderer)).toContain('accounts.selected_count');
+    expect(treeText(renderer)).toContain('accounts.selection_mode_hint');
+    expect(treeText(renderer)).not.toContain('accounts.strategy_round_robin');
+
+    await act(async () => {
+      findHostButtonByText(renderer, 'auth_files.batch_deselect').props.onClick();
+    });
+    expect(treeText(renderer)).toContain('accounts.strategy_round_robin_hint');
+    expect(treeText(renderer)).not.toContain('accounts.selected_count');
   });
 
   describe('inline weight editing', () => {

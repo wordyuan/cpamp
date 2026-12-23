@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { Drawer } from '@/components/ui/Drawer';
 import { DropdownMenu, type DropdownMenuItem } from '@/components/ui/DropdownMenu';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { Input } from '@/components/ui/Input';
 import { LoadingSpinner } from '@/components/ui/LoadingSpinner';
 import { Modal } from '@/components/ui/Modal';
@@ -1343,10 +1344,19 @@ const hasCodexResetCreditsAccountMismatch = (
   return false;
 };
 
-const routingLabels: Record<RoutingStrategy, string> = {
-  'round-robin': 'accounts.strategy_round_robin',
-  'weighted-round-robin': 'accounts.strategy_weighted_round_robin',
-  'fill-first': 'accounts.strategy_fill_first',
+const routingLabels: Record<RoutingStrategy, { name: string; hint: string }> = {
+  'round-robin': {
+    name: 'accounts.strategy_round_robin',
+    hint: 'accounts.strategy_round_robin_hint',
+  },
+  'weighted-round-robin': {
+    name: 'accounts.strategy_weighted_round_robin',
+    hint: 'accounts.strategy_weighted_round_robin_hint',
+  },
+  'fill-first': {
+    name: 'accounts.strategy_fill_first',
+    hint: 'accounts.strategy_fill_first_hint',
+  },
 };
 
 export function AccountsPage() {
@@ -1363,9 +1373,7 @@ export function AccountsPage() {
   const configuredStrategy = useConfigStore((state) => state.config?.routingStrategy);
   const strategyName = connectionStatus === 'connected' ? configuredStrategy?.trim() : undefined;
   const routingStrategy = normalizeRoutingStrategy(strategyName);
-  const strategyLabel = routingStrategy
-    ? t(routingLabels[routingStrategy])
-    : strategyName || t('accounts.strategy_unavailable');
+  const strategyLabels = routingStrategy ? routingLabels[routingStrategy] : undefined;
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const featureAvailability = usePanelFeatureAvailability();
   const initialWorkspaceUiState = useRef(readAccountsWorkspaceUiState());
@@ -10641,6 +10649,7 @@ export function AccountsPage() {
     );
   };
 
+  // 表格和卡片共用标题栏，进入选择模式后用批量操作信息替换调度说明。
   const renderBatchBar = () => {
     const hasSelection = selectionCount > 0;
     const refreshTargets = hasSelection ? selectedRows : pageRows;
@@ -10653,31 +10662,37 @@ export function AccountsPage() {
       <section
         className={[
           styles.batchBar,
-          hasSelection || isSelectionMode ? styles.batchBarActive : styles.batchBarIdle,
+          showSelectionControls ? styles.batchBarActive : styles.batchBarIdle,
         ]
           .filter(Boolean)
           .join(' ')}
       >
-        <div className={styles.batchHeading}>
-          <div className={styles.batchSummary}>
-            <span>
-              {t('accounts.selected_count', {
-                count: selectionCount,
-              })}
-            </span>
-            <small>
-              {isSelectionMode || hasSelection
-                ? t('accounts.selection_mode_hint')
-                : t('accounts.batch_hint')}
-            </small>
-          </div>
-          <span className={styles.routingBadge} title={strategyName}>
-            {t('accounts.config_section_scheduling')}
-            <strong>{strategyLabel}</strong>
-          </span>
+        <div className={styles.batchSummary}>
+          {showSelectionControls ? (
+            <>
+              <span>{t('accounts.selected_count', { count: selectionCount })}</span>
+              <small>{t(hasSelection ? 'accounts.batch_hint' : 'accounts.selection_mode_hint')}</small>
+            </>
+          ) : (
+            <>
+              <span className={styles.routingTitle}>
+                {t('accounts.config_section_scheduling')}
+                <strong title={strategyName}>
+                  {strategyLabels
+                    ? t(strategyLabels.name)
+                    : strategyName || t('accounts.strategy_unavailable')}
+                </strong>
+                <InfoTooltip
+                  ariaLabel={t('accounts.config_section_scheduling')}
+                  content={t('basic_settings.routing_strategy_hint')}
+                />
+              </span>
+              <small>{t(strategyLabels?.hint ?? 'accounts.strategy_unknown_hint')}</small>
+            </>
+          )}
         </div>
         <div className={styles.batchActions}>
-          {!isSelectionMode && !hasSelection ? (
+          {!showSelectionControls ? (
             <Button
               variant="secondary"
               size="sm"
@@ -10691,7 +10706,7 @@ export function AccountsPage() {
           ) : null}
           {showSelectionControls ? renderSelectionControls() : null}
           <div className={styles.batchDisplayToggle}>{renderAccountDisplayToggle()}</div>
-          {!hasSelection && !isSelectionMode ? (
+          {!showSelectionControls ? (
             <Button
               variant="secondary"
               size="sm"
