@@ -1161,6 +1161,24 @@
   margin-bottom: 0;
 }
 
+.clearClientIp {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--monitor-muted);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--monitor-accent-strong);
+    background: var(--monitor-surface-muted);
+  }
+}
+
 .filterChip {
   display: inline-flex;
   align-items: center;

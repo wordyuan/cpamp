@@ -1,11 +1,9 @@
-import { useMemo } from 'react';
 import type { TFunction } from 'i18next';
 import { Input } from '@/components/ui/Input';
 import { Select, type SelectOption } from '@/components/ui/Select';
-import { IconRefreshCw, IconSearch, IconSlidersHorizontal, IconTimer } from '@/components/ui/icons';
+import { IconRefreshCw, IconSearch, IconSlidersHorizontal, IconTimer, IconX } from '@/components/ui/icons';
 import { MonitoringPanel } from '@/features/monitoring/components/MonitoringPanel';
 import type { AccountDisplayMode } from '@/features/monitoring/accountOverviewState';
-import { useClientIpOptions, type ClientIpScope } from '../hooks/useClientIpOptions';
 import type { MonitoringTimeRange } from '@/features/monitoring/hooks/useMonitoringData';
 import styles from '../MonitoringCenterPage.module.scss';
 
@@ -18,7 +16,6 @@ type MonitoringFiltersPanelProps = {
   selectedChannel: string;
   selectedApiKeyHash: string;
   selectedClientIp?: string;
-  clientIpScope: ClientIpScope | null;
   accountDisplayMode: AccountDisplayMode;
   selectedStatus: string;
   searchInput: string;
@@ -80,7 +77,6 @@ export function MonitoringFiltersPanel({
   selectedChannel,
   selectedApiKeyHash,
   selectedClientIp,
-  clientIpScope,
   accountDisplayMode,
   selectedStatus,
   searchInput,
@@ -107,29 +103,23 @@ export function MonitoringFiltersPanel({
   onSearchChange,
   onClearFilters,
 }: MonitoringFiltersPanelProps) {
-  // 脱敏时不向下拉框传递地址，仍允许清除筛选或单独查看未记录 IP 的请求。
+  // 脱敏时只渲染筛选状态，未知 IP 沿用用量分析的空字符串条件。
   const showIps = accountDisplayMode === 'full';
-  const ipSearch = useClientIpOptions(clientIpScope);
-  const clientIps = ipSearch.items;
-  const clientIpOptions = useMemo(() => {
-    const options: SelectOption[] = [
-      {
-        value: 'all',
-        label: t(showIps ? 'monitoring.filter_all_client_ips' : 'monitoring.filter_ips_masked'),
-      },
-      { value: '', label: t('monitoring.filter_unknown_client_ip') },
-    ];
-    if (showIps) {
-      // 固定当前选项，避免异步返回时高亮位置跳到其他地址。
-      if (selectedClientIp) options.push({ value: selectedClientIp, label: selectedClientIp });
-      for (const ip of clientIps) {
-        if (ip !== selectedClientIp) options.push({ value: ip, label: ip });
-      }
-    } else if (selectedClientIp) {
-      options.push({ value: 'masked', label: t('monitoring.filter_ip_applied') });
-    }
-    return options;
-  }, [clientIps, selectedClientIp, showIps, t]);
+  const unknownIp = t('monitoring.filter_unknown_client_ip');
+  const ipText = selectedClientIp === ''
+    ? unknownIp
+    : !showIps && selectedClientIp
+      ? t('monitoring.filter_ip_applied')
+      : selectedClientIp ?? '';
+
+  // 输入过程留在文本框内，回车触发失焦后只提交一次完整地址。
+  const applyClientIp = (input: HTMLInputElement) => {
+    if (!showIps) return;
+    const value = input.value.trim();
+    input.value = value;
+    const next = value === unknownIp ? '' : value || undefined;
+    if (next !== selectedClientIp) onClientIpChange(next);
+  };
 
   const autoRefreshLabel = shortLabel(
     t,
@@ -254,30 +244,45 @@ export function MonitoringFiltersPanel({
             ariaLabel={t('monitoring.filter_api_key')}
             triggerClassName={styles.filterSelectTrigger}
           />
-          <Select
-            key={accountDisplayMode}
-            value={!showIps && selectedClientIp ? 'masked' : selectedClientIp ?? 'all'}
-            options={clientIpOptions}
-            onChange={(value) => {
-              if (value !== 'masked') onClientIpChange(value === 'all' ? undefined : value);
-            }}
-            search={
-              showIps
-                ? {
-                    placeholder: t('usage_analytics.client_ip_keyword_placeholder'),
-                    emptyLabel: t('monitoring.filter_no_matching_ips'),
-                    onQueryChange: ipSearch.onQueryChange,
-                    onLoadMore: ipSearch.onLoadMore,
-                    loadingLabel: ipSearch.loading ? t('common.loading') : undefined,
-                    retry: ipSearch.retry
-                      ? { label: t('common.retry'), onClick: ipSearch.retry }
-                      : undefined,
-                  }
-                : undefined
-            }
-            ariaLabel={t('monitoring.client_ip')}
-            triggerClassName={styles.filterSelectTrigger}
-          />
+          <div className={styles.filterSearchInputWrap}>
+            <Input
+              key={`${accountDisplayMode}:${ipText}`}
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              readOnly={!showIps}
+              defaultValue={ipText}
+              placeholder={t(
+                showIps ? 'monitoring.filter_client_ip_placeholder' : 'monitoring.filter_ips_masked'
+              )}
+              aria-label={t('monitoring.client_ip')}
+              className={styles.filterSearchInput}
+              onBlur={(event) => applyClientIp(event.currentTarget)}
+              onKeyDown={(event) => {
+                if (!showIps || event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') event.currentTarget.value = ipText;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+              rightElement={
+                selectedClientIp !== undefined ? (
+                  <button
+                    type="button"
+                    className={styles.clearClientIp}
+                    aria-label={t('monitoring.clear_client_ip')}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => onClientIpChange(undefined)}
+                  >
+                    <IconX size={14} />
+                  </button>
+                ) : (
+                  <IconSearch size={16} />
+                )
+              }
+            />
+          </div>
           <Select
             value={selectedStatus}
             options={statusOptions}
