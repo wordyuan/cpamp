@@ -235,6 +235,7 @@ import {
 import { resolveAccountQuotaWindowUsageAndForecast } from '@/features/accounts/model/accountQuotaWindowUsagePresentation';
 import { formatCompactNumber, formatCompactUsd, formatUsd } from '@/utils/usage';
 import { resolveCredentialIdentity } from '@/utils/authFileCredentialIdentity';
+import { normalizeRoutingStrategy, type RoutingStrategy } from '@/utils/routingStrategy';
 import { AccountWeightEditor } from './components/AccountWeightEditor';
 import {
   getAuthFileCodexInspectionKeyForFile,
@@ -397,6 +398,7 @@ import {
   commitIfQuotaCacheCurrent,
   publishAccountCredentialMutationRevision,
   useAuthStore,
+  useConfigStore,
   useNotificationStore,
   useQuotaStore,
   useThemeStore,
@@ -1341,6 +1343,12 @@ const hasCodexResetCreditsAccountMismatch = (
   return false;
 };
 
+const routingLabels: Record<RoutingStrategy, string> = {
+  'round-robin': 'accounts.strategy_round_robin',
+  'weighted-round-robin': 'accounts.strategy_weighted_round_robin',
+  'fill-first': 'accounts.strategy_fill_first',
+};
+
 export function AccountsPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -1351,6 +1359,13 @@ export function AccountsPage() {
   const apiBase = useAuthStore((state) => state.apiBase);
   const managementKey = useAuthStore((state) => state.managementKey);
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
+  // 与仪表盘共用当前连接的配置。未知策略保留原名，不推断权重是否生效。
+  const configuredStrategy = useConfigStore((state) => state.config?.routingStrategy);
+  const strategyName = connectionStatus === 'connected' ? configuredStrategy?.trim() : undefined;
+  const routingStrategy = normalizeRoutingStrategy(strategyName);
+  const strategyLabel = routingStrategy
+    ? t(routingLabels[routingStrategy])
+    : strategyName || t('accounts.strategy_unavailable');
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const featureAvailability = usePanelFeatureAvailability();
   const initialWorkspaceUiState = useRef(readAccountsWorkspaceUiState());
@@ -11316,6 +11331,7 @@ export function AccountsPage() {
           key={connectionFingerprint}
           row={row}
           disabled={disableControls || batchFieldsUpdating || configurationSaving}
+          routingStrategy={routingStrategy}
           patchFields={batchPatchFields}
         />
       ),
@@ -12853,6 +12869,12 @@ export function AccountsPage() {
       <section className={styles.controlsPanel}>
         <div className={styles.controlsTabsRow}>
           {renderViewTabs()}
+          {activeView === 'accounts' && (
+            <span className={styles.routingBadge} title={strategyName}>
+              {t('accounts.config_section_scheduling')}
+              <strong>{strategyLabel}</strong>
+            </span>
+          )}
           {renderPageActions()}
         </div>
       </section>

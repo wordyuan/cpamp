@@ -1718,6 +1718,17 @@
   }
 }
 
+.accountWeightMeta[data-weight-state='inactive'] {
+  color: var(--accounts-muted);
+  opacity: 0.75;
+}
+
+.accountWeightMeta[data-weight-state='excluded'] {
+  color: var(--accounts-warning);
+  background: color-mix(in srgb, var(--accounts-warning) 10%, var(--accounts-surface));
+  border-color: color-mix(in srgb, var(--accounts-warning) 32%, transparent);
+}
+
 .accountPriorityInput {
   display: inline-block;
   width: 58px;
@@ -5701,6 +5712,7 @@
 
 .controlsTabsRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -5715,6 +5727,25 @@
   width: fit-content;
   max-width: 100%;
   min-width: 0;
+}
+
+.routingBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-right: auto;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--accounts-muted);
+  background: var(--accounts-muted-surface);
+
+  strong {
+    overflow-wrap: anywhere;
+    color: var(--accounts-primary);
+  }
 }
 
 .controlsTabsRow > .headerActions {

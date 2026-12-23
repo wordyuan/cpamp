@@ -8,17 +8,24 @@ import {
   getCredentialWeightError,
   MAX_CREDENTIAL_WEIGHT,
 } from '@/utils/credentialWeight';
+import type { RoutingStrategy } from '@/utils/routingStrategy';
 import type { AccountRow } from '../model/accountRows';
 import styles from '../AccountsPage.module.scss';
 
 type AccountWeightEditorProps = {
   row: AccountRow;
   disabled: boolean;
+  routingStrategy?: RoutingStrategy;
   patchFields: UseAuthFilesDataResult['batchPatchFields'];
 };
 
 // 列表和卡片共用编辑状态规则。未配置时展示默认值，编辑时保留空值与显式权重的区别。
-export function AccountWeightEditor({ row, disabled, patchFields }: AccountWeightEditorProps) {
+export function AccountWeightEditor({
+  row,
+  disabled,
+  routingStrategy,
+  patchFields,
+}: AccountWeightEditorProps) {
   const { t } = useTranslation();
   const showNotification = useNotificationStore((state) => state.showNotification);
   const [initialValue, setInitialValue] = useState<string | null>(null);
@@ -26,6 +33,15 @@ export function AccountWeightEditor({ row, disabled, patchFields }: AccountWeigh
   const weight = getCredentialWeightComparisonValue(row.raw.weight);
   const label = `${t('accounts.config_weight_label')} ${weight === 'invalid' ? '—' : (weight ?? 1)}`;
   const readOnly = disabled || row.runtimeOnly;
+  // 只有加权轮询才会因非正权重排除凭证，其他已知策略仍允许提前编辑权重。
+  const weighted = routingStrategy === 'weighted-round-robin';
+  const excluded = weighted && typeof weight === 'number' && weight <= 0;
+  const inactive = routingStrategy !== undefined && !weighted;
+  const hint = excluded
+    ? t('accounts.weight_excluded')
+    : inactive
+      ? t('accounts.weight_inactive')
+      : t('accounts.config_weight_hint');
 
   // Enter 通过失焦统一提交，Escape 先取消再卸载输入框，防止重复保存。
   const finishEdit = async (value: string) => {
@@ -90,9 +106,11 @@ export function AccountWeightEditor({ row, disabled, patchFields }: AccountWeigh
     <button
       type="button"
       className={`${styles.accountPriorityButton} ${styles.accountWeightMeta}`}
+      data-weight-state={excluded ? 'excluded' : inactive ? 'inactive' : undefined}
       data-account-weight-trigger={row.selectionKey}
       disabled={readOnly}
-      title={t('accounts.config_weight_hint')}
+      title={hint}
+      aria-description={hint}
       onClick={(event) => {
         event.stopPropagation();
         active.current = true;

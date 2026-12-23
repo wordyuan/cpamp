@@ -415,6 +415,7 @@ const { mocks } = vi.hoisted(() => {
         throw new Error('Unexpected field patch in read-only test');
       }),
       authFilesLoading: false,
+      routingStrategy: undefined as string | undefined,
       selectedFiles: new Set<string>(),
       selectionCount: 0,
       batchFieldsUpdating: false,
@@ -991,6 +992,8 @@ vi.mock('@/services/api/usageService', async (importOriginal) => {
 });
 
 vi.mock('@/stores', () => ({
+  useConfigStore: (selector: (state: { config: { routingStrategy?: string } }) => unknown) =>
+    selector({ config: { routingStrategy: mocks.routingStrategy } }),
   captureQuotaCacheGeneration: () => 0,
   isQuotaCacheGenerationCurrent: () => true,
   publishAccountCredentialMutationRevision: vi.fn(),
@@ -1406,6 +1409,7 @@ describe('AccountsPage replacement flows', () => {
       throw new Error('Unexpected field patch in read-only test');
     });
     mocks.authFilesLoading = false;
+    mocks.routingStrategy = undefined;
     useUsageHeaderSnapshotStore.setState({
       scopeKey: '',
       items: [],
@@ -18688,6 +18692,31 @@ describe('AccountsPage replacement flows', () => {
     expect(getAccountCardText(renderer, getAuthFileSelectionKey(zeroFile))).toContain(
       'accounts.config_weight_label 0'
     );
+  });
+
+  it('updates weight hints with the configured strategy and preserves unknown names', async () => {
+    const file = { ...makeCodexFile('zero.json', 'auth-zero', 'zero@example.com'), weight: 0 };
+    mocks.files = [file];
+    const renderer = await renderAccountsPage();
+    const weight = () => renderer.root.findByProps({
+      'data-account-weight-trigger': getAuthFileSelectionKey(file),
+    });
+    expect(treeText(renderer)).toContain('accounts.strategy_unavailable');
+    expect(weight().props['data-weight-state']).toBeUndefined();
+
+    for (const [strategy, label, state] of [
+      ['wrr', 'accounts.strategy_weighted_round_robin', 'excluded'],
+      ['round-robin', 'accounts.strategy_round_robin', 'inactive'],
+      ['fill-first', 'accounts.strategy_fill_first', 'inactive'],
+      ['custom-route', 'custom-route', undefined],
+    ] as const) {
+      mocks.routingStrategy = strategy;
+      await act(async () => renderer.update(<AccountsPage />));
+      expect(treeText(renderer)).toContain(label);
+      expect(weight().props['data-weight-state']).toBe(state);
+      if (state) expect(weight().props.title).toBe(`accounts.weight_${state}`);
+      expect(weight().props.disabled).toBeFalsy();
+    }
   });
 
   describe('inline weight editing', () => {
