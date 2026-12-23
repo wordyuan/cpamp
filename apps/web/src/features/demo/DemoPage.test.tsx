@@ -638,6 +638,7 @@ describe('DemoPage', () => {
     expect(stats.length).toBeGreaterThan(8);
     expect(stats.some((row) => row.client_ip.includes(':'))).toBe(true);
     expect(stats.some((row) => row.client_ip === '')).toBe(true);
+    expect(stats.every((row) => (row.client_ip ? Boolean(row.region) : !row.region))).toBe(true);
     expect(data.events?.items).toHaveLength(3);
     expect(data.summary?.total_cost).toBeGreaterThan(0);
     expect(stats.reduce((sum, row) => sum + row.cost, 0)).toBeCloseTo(data.summary!.total_cost);

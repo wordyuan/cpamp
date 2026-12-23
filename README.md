@@ -207,8 +207,20 @@ Recommended CPA version: `v7.3.4+`. The HTTP usage queue needs `v6.10.8+`.
 
 ## Data, Privacy, And Security
 
+### Client IP location
+
+Usage Analytics looks up distinct client IPs locally with [ip2region](https://github.com/lionsoul2014/ip2region). A badge next to the location shows the ISP when available. Both the approximate location and ISP may refer to a proxy exit. Lookups never send IPs to a third party or change stored events.
+
+Docker includes a pinned database snapshot. For standalone deployments, set `CPAMP_IP2REGION_DIR` to a directory containing the official five-field `ip2region_v4.xdb` and `ip2region_v6.xdb` files. Missing databases leave public addresses of that family unknown. Local addresses remain identifiable.
+
+Select **Check IP database** in the client IP ranking to compare both local files with the official ip2region repository on GitHub. **Update now** downloads only changed files. Keep the page open until the update completes. The server verifies sizes, Git object IDs and test lookups before switching databases and refreshing the ranking. Failed updates leave the active database intact.
+
+The service stores snapshots under `ipregion/` in its writable data directory (default `/data/ipregion/` in Docker). Allow space for a complete new snapshot. Restarts prefer the installed snapshot and fall back to the bundled directory if it is missing or invalid. IP database checks run only on demand.
+
+### Data protection
+
 - CPAMP does not phone home, include analytics SDKs, or require account registration.
-- External calls are limited to the CPA gateway and integrations you explicitly configure or trigger, such as OAuth, provider checks, plugin releases, and model price sync.
+- External calls are limited to the CPA gateway and integrations you explicitly configure or trigger, such as OAuth, provider checks, plugin releases, model price sync, and IP database updates.
 - Request history, configuration, model prices, inspection history, and automation state stay in local files.
 - CPA Management Keys are encrypted before SQLite persistence; backups require the SQLite files and `data.key`.
 - Normal APIs and JSONL exports expose redacted failure summaries, never raw failure bodies or stored raw JSON.

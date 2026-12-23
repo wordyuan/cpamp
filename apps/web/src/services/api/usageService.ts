@@ -1813,6 +1813,10 @@ export interface MonitoringAnalyticsApiKeyTimelinePoint {
 
 export interface MonitoringAnalyticsClientIPStatRow {
   client_ip: string;
+  /** 离线地名或局域网标记 local，缺省表示未知。 */
+  region?: string;
+  /** 离线库提供的运营商，缺省时隐藏标签。 */
+  isp?: string;
   calls: number;
   success_calls: number;
   failure_calls: number;
@@ -4173,7 +4177,32 @@ export const dashboardApi = {
   },
 };
 
+export interface IpRegionPlan {
+  version: string;
+  ipv4: boolean;
+  ipv6: boolean;
+  bytes: number;
+}
+
 export const monitoringAnalyticsApi = {
+  // 检查仅获取库的变更信息，下载由用户确认后单独触发。
+  checkIpRegion: async (base: string, key: string, signal: AbortSignal) => {
+    const response = await axios.post<IpRegionPlan>(
+      buildUrl(base, '/usage-service/ipregion/check'),
+      null,
+      { headers: authHeaders(key), timeout: 20_000, signal }
+    );
+    return response.data;
+  },
+  // 只提交刚确认的版本，服务端独立确定下载来源并校验文件。
+  updateIpRegion: async (base: string, key: string, version: string, signal: AbortSignal) => {
+    const response = await axios.post<{ updated: boolean }>(
+      buildUrl(base, '/usage-service/ipregion/update'),
+      { version },
+      { headers: authHeaders(key), timeout: 190_000, signal }
+    );
+    return response.data;
+  },
   getHeaderSnapshots: async (
     base: string,
     managementKey: string | undefined,

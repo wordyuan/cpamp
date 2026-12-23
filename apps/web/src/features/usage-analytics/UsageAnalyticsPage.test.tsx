@@ -237,6 +237,7 @@ const createUsageState = (overrides: Record<string, unknown> = {}) => {
     id: '203.0.113.1',
     label: '203.0.113.1',
     clientIp: '203.0.113.1',
+    region: '中国 · 广东省 · 深圳市',
     model: undefined,
     models: [
       createRankRow({
@@ -1121,6 +1122,7 @@ describe('UsageAnalyticsPage', () => {
 
   it('renders the Client IP tab with per-IP ranking and monitoring drilldown', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
+    usageState.clientIPRows[0].isp = '中国电信';
     mocks.usageState = usageState;
     const renderer = renderPage();
     const text = getText(renderer.root);
@@ -1129,6 +1131,10 @@ describe('UsageAnalyticsPage', () => {
     expect(text).toContain('usage_analytics.active_client_ips');
     expect(text).toContain('usage_analytics.client_ip_rank_title');
     expect(text).toContain('usage_analytics.col_client_ip');
+    expect(text).toContain('usage_analytics.col_ip_region');
+    expect(text).toContain('中国 · 广东省 · 深圳市');
+    const cells = renderer.root.findAllByType('tbody')[0].findAllByType('tr')[0].findAllByType('td');
+    expect(getText(cells[2].findByProps({ title: '中国电信' }))).toBe('中国电信');
     expect(text).toContain('203.0.113.1');
     expect(text).toContain('usage_analytics.client_ip_unknown');
     expect(text).toContain('usage_analytics.client_ip_detail_title');
@@ -1143,6 +1149,24 @@ describe('UsageAnalyticsPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith(
       '/monitoring?from_ms=1780000000000&to_ms=1780003600000&client_ip=203.0.113.1'
     );
+  });
+
+  it('leaves the region alone when the ISP is missing', () => {
+    mocks.usageState = createUsageState({ activeTab: 'clientIPs' });
+    const rows = renderPage().root.findAllByType('tbody')[0].findAllByType('tr');
+    const region = rows[0].findAllByType('td')[2];
+    expect(getText(region)).toBe('中国 · 广东省 · 深圳市');
+    expect(region.findAll((node) => node.props.title !== undefined)).toHaveLength(0);
+  });
+
+  it('localizes local addresses and missing offline locations in the IP column', () => {
+    const usageState = createUsageState({ activeTab: 'clientIPs' });
+    usageState.clientIPRows[0].region = 'local';
+    mocks.usageState = usageState;
+    const renderer = renderPage();
+    const rows = renderer.root.findAllByType('tbody')[0].findAllByType('tr');
+    expect(getText(rows[0].findAllByType('td')[2])).toBe('usage_analytics.client_ip_local');
+    expect(getText(rows[1].findAllByType('td')[2])).toBe('usage_analytics.client_ip_unknown');
   });
 
   it('caps API key ranking at the shared limit and exposes the filtered total', () => {

@@ -816,6 +816,7 @@ export function useUsageAnalytics() {
     loading: analytics.loading,
     error: analytics.error || monitoringMetaError,
     enabled: analytics.enabled,
+    serviceBase: analytics.serviceBase,
     apiKeyDisplayMap,
     unavailableReason: analytics.unavailableReason,
     lastRefreshedAt: analytics.lastRefreshedAt,

@@ -186,6 +186,8 @@ export type UsageRankRow = {
   apiKeyHash?: string;
   apiKeyCopyValue?: string;
   clientIp?: string;
+  region?: string;
+  isp?: string;
   provider?: string;
   authFile?: string;
   authIndex?: string;
@@ -1658,6 +1660,7 @@ export const buildApiKeyRows = (
     );
 };
 
+// 归属地和运营商仅用于展示，筛选和明细跳转始终使用原 IP。
 export const buildClientIPRows = (
   rows: MonitoringAnalyticsClientIPStatRow[] = [],
   summary?: UsageSummaryMetrics,
@@ -1680,6 +1683,8 @@ export const buildClientIPRows = (
         id: clientIp || '__unknown__',
         label: clientIp,
         clientIp,
+        region: row.region,
+        isp: row.isp,
         requestCount: toNumber(row.calls),
         successCount: toNumber(row.success_calls),
         failureCount: toNumber(row.failure_calls),

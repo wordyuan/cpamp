@@ -1192,6 +1192,71 @@
   }
 }
 
+.ipRankHeader {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.ipUpdate {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-left: auto;
+  gap: 8px;
+  color: var(--usage-muted);
+  font-size: 12px;
+
+  button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    border: 1px solid var(--usage-border);
+    border-radius: 9px;
+    padding: 0 10px;
+    font-size: 12px;
+
+    &:disabled {
+      cursor: wait;
+      opacity: 0.65;
+    }
+
+    &:hover:not(:disabled) {
+      background: var(--usage-primary-soft);
+    }
+  }
+}
+
+.modelTable .ipRegion:nth-child(3) {
+  min-width: 10em;
+  max-width: 18em;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ipLocation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+
+.ispBadge {
+  max-width: min(100%, 12em);
+  padding: 1px 5px;
+  overflow: hidden;
+  border: 1px solid var(--usage-border);
+  border-radius: 5px;
+  background: var(--usage-muted-surface);
+  color: var(--usage-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .apiKeyTable {
   min-width: 1120px !important;
 }

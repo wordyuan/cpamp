@@ -1180,6 +1180,8 @@ describe('usage analytics adapters', () => {
         client_ip_stats: [
           {
             client_ip: '203.0.113.1',
+            region: 'Japan · Tokyo',
+            isp: 'WIDE Project',
             calls: 2,
             success_calls: 1,
             failure_calls: 1,
@@ -1202,6 +1204,8 @@ describe('usage analytics adapters', () => {
     expect(adapted.clientIPRows).toHaveLength(1);
     expect(adapted.clientIPRows[0]).toMatchObject({
       clientIp: '203.0.113.1',
+      region: 'Japan · Tokyo',
+      isp: 'WIDE Project',
       requestCount: 2,
       successCount: 1,
       failureCount: 1,

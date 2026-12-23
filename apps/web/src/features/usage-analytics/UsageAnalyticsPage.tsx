@@ -99,6 +99,7 @@ import {
   type UsageTimelinePoint,
   type UsageTrendMetricKey,
 } from './usageAnalyticsModel';
+import { IpRegionUpdate } from './IpRegionUpdate';
 import { useUsageAnalytics } from './useUsageAnalytics';
 import { UsageSummarySection } from './components/UsageSummaryCards';
 import {
@@ -3552,11 +3553,17 @@ function UsageAnalyticsPageInner() {
         <>
           <UsageSummarySection cards={clientIPSummaryCards} />
           <section className={styles.tablePanel}>
-            <div className={styles.panelHeader}>
+            <div className={styles.panelHeader + ' ' + styles.ipRankHeader}>
               <div>
                 <h2>{t('usage_analytics.client_ip_rank_title')}</h2>
                 <p>{clientIPRankContext}</p>
               </div>
+              <IpRegionUpdate
+                key={usage.serviceBase}
+                base={usage.serviceBase}
+                onUpdated={usage.refresh}
+                refreshing={usage.loading}
+              />
               <div className={styles.apiSearchBar}>
                 <IconSearch size={16} />
                 <input
@@ -3964,6 +3971,7 @@ function DrilldownPreviewPanel({ rows, locale }: { rows: UsageDrilldownEvent[]; 
   );
 }
 
+// 客户端 IP 排行在地名旁展示可选的运营商标签，缺失地名仍显示未知。
 function RankTable({
   rows,
   type,
@@ -4002,6 +4010,9 @@ function RankTable({
           <tr>
             <th>{t('usage_analytics.col_rank')}</th>
             <th>{entityHeader}</th>
+            {type === 'clientIP' ? (
+              <th className={styles.ipRegion}>{t('usage_analytics.col_ip_region')}</th>
+            ) : null}
             <th>{t('usage_analytics.metric_request_count')}</th>
             <th>{t('usage_analytics.metric_total_tokens')}</th>
             <th>{t('usage_analytics.metric_input_tokens')}</th>
@@ -4063,6 +4074,22 @@ function RankTable({
                     ) : null}
                   </span>
                 </td>
+                {type === 'clientIP' ? (
+                  <td className={styles.ipRegion}>
+                    <span className={styles.ipLocation}>
+                      <span>
+                        {row.region === 'local'
+                          ? t('usage_analytics.client_ip_local')
+                          : row.region || t('usage_analytics.client_ip_unknown')}
+                      </span>
+                      {row.isp && (
+                        <span className={styles.ispBadge} title={row.isp}>
+                          {row.isp}
+                        </span>
+                      )}
+                    </span>
+                  </td>
+                ) : null}
                 <td>{compactNumber(row.requestCount)}</td>
                 <td>{compactNumber(row.totalTokens)}</td>
                 <td>{compactNumber(row.inputTokens)}</td>
