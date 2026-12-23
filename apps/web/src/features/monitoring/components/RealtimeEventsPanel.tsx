@@ -1089,10 +1089,11 @@ export function RealtimeEventsPanel({
     'monitoring.this_call_usage'
   );
   const costLabel = shortLabel(t, 'monitoring.this_call_cost_short', 'monitoring.this_call_cost');
-  const handleCopyFailureDetails = async (text: string) => {
+  // 复制完整原文，列表中展示的会话缩写不写入剪贴板。
+  const handleCopy = async (text: string) => {
     const copied = await copyToClipboard(text);
     showNotification(
-      t(copied ? 'notification.link_copied' : 'notification.copy_failed'),
+      t(copied ? 'common.copied' : 'notification.copy_failed'),
       copied ? 'success' : 'error'
     );
   };
@@ -1228,6 +1229,18 @@ export function RealtimeEventsPanel({
                   </td>
                   <td className={`${styles.monoCell} ${styles.realtimeClientIp}`}>
                     {accountDisplayMode === 'full' ? sourceDisplay.clientIp || '—' : '***'}
+                    {sourceDisplay.sessionId && (
+                      <button
+                        type="button"
+                        className={styles.realtimeSessionId}
+                        title={`${t('monitoring.session_id')}: ${sourceDisplay.sessionId}`}
+                        aria-label={`${t('common.copy')} ${t('monitoring.session_id')} ${sourceDisplay.sessionLabel}`}
+                        onClick={() => void handleCopy(sourceDisplay.sessionId)}
+                      >
+                        <span>{sourceDisplay.sessionLabel}</span>
+                        <IconCopy size={11} />
+                      </button>
+                    )}
                   </td>
                   <td>
                     <div
@@ -1304,7 +1317,7 @@ export function RealtimeEventsPanel({
                             `${tooltipIdPrefix}-request-diagnostic-tooltip`
                           }
                           t={t}
-                          onCopy={handleCopyFailureDetails}
+                          onCopy={handleCopy}
                         />
                       ) : (
                         <span

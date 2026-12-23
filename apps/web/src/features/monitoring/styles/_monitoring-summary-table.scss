@@ -788,6 +788,36 @@
     overflow-wrap: anywhere;
   }
 
+  .realtimeSessionId {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    margin-top: 3px;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: var(--monitor-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+
+    span {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    svg {
+      flex-shrink: 0;
+    }
+
+    &:hover,
+    &:focus-visible {
+      color: var(--monitor-accent-strong);
+    }
+  }
+
   .table thead th {
     position: sticky;
     top: 0;
