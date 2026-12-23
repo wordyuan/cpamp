@@ -1,5 +1,3 @@
-import { act } from 'react';
-import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TFunction } from 'i18next';
 import { describe, expect, it, vi } from 'vitest';
@@ -109,8 +107,6 @@ const t = ((key: string, options?: Record<string, unknown>) => {
 }) as unknown as TFunction;
 
 const noop = vi.fn();
-const copyToClipboard = vi.hoisted(() => vi.fn(async () => true));
-vi.mock('@/utils/clipboard', () => ({ copyToClipboard }));
 
 type PanelRow = MonitoringEventRow & {
   requestCount: number;
@@ -180,7 +176,8 @@ const baseRow = (overrides: Partial<PanelRow> = {}): PanelRow => ({
   ...overrides,
 });
 
-const panelElement = (row: PanelRow, overrides: PanelOverrides = {}) => (
+const renderPanel = (row: PanelRow, overrides: PanelOverrides = {}) =>
+  renderToStaticMarkup(
     <RealtimeEventsPanel
       embedded
       rows={[row]}
@@ -213,9 +210,6 @@ const panelElement = (row: PanelRow, overrides: PanelOverrides = {}) => (
       onLoadMoreEvents={noop}
     />
   );
-
-const renderPanel = (row: PanelRow, overrides: PanelOverrides = {}) =>
-  renderToStaticMarkup(panelElement(row, overrides));
 
 describe('RealtimeEventsPanel', () => {
   const expectedDate = new Date(baseRow().timestampMs).toLocaleDateString('en-US', {
@@ -1073,28 +1067,18 @@ describe('RealtimeEventsPanel', () => {
     expect(renderPanel(baseRow({ clientIp: '' }), full)).toContain(`${ipCell}—</td>`);
   });
 
-  it('copies the full session ID from the IP column and hides it when masked', async () => {
+  it('shows the full session ID as plain text under the IP only in full mode', () => {
     const sessionId = '01234567-abcd-1234-1234-abcdef098765';
     const row = baseRow({ clientIp: '192.0.2.10', sessionId, parentSessionId: 'parent' });
-    const full = { accountDisplayMode: 'full' } as const;
     const masked = renderPanel(row);
     expect(masked).not.toContain(sessionId);
-    expect(masked).not.toContain('01234567…98765');
     expect(masked).not.toContain(styles.realtimeSessionId);
-    let renderer!: ReactTestRenderer;
-    act(() => { renderer = create(panelElement(row, full)); });
-    try {
-      const cell = renderer.root.findByProps({
-        className: `${styles.monoCell} ${styles.realtimeClientIp}`,
-      });
-      const button = cell.findByType('button');
-      expect(button.findByType('span').children).toEqual(['01234567…98765']);
-      expect(button.props.title).toContain(sessionId);
-      await act(async () => button.props.onClick());
-      expect(copyToClipboard).toHaveBeenCalledWith(sessionId);
-    } finally {
-      act(() => renderer.unmount());
-    }
+
+    const full = renderPanel(row, { accountDisplayMode: 'full' });
+    const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
+    expect(full).toContain(
+      `${ipCell}192.0.2.10<span class="${styles.realtimeSessionId}">${sessionId}</span></td>`
+    );
   });
 
   it('formats request metadata fields using i18n translation functions in full mode', () => {

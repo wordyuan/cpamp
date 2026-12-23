@@ -1089,7 +1089,7 @@ export function RealtimeEventsPanel({
     'monitoring.this_call_usage'
   );
   const costLabel = shortLabel(t, 'monitoring.this_call_cost_short', 'monitoring.this_call_cost');
-  // 复制完整原文，列表中展示的会话缩写不写入剪贴板。
+  // 复制请求诊断详情，并反馈剪贴板写入结果。
   const handleCopy = async (text: string) => {
     const copied = await copyToClipboard(text);
     showNotification(
@@ -1230,16 +1230,7 @@ export function RealtimeEventsPanel({
                   <td className={`${styles.monoCell} ${styles.realtimeClientIp}`}>
                     {accountDisplayMode === 'full' ? sourceDisplay.clientIp || '—' : '***'}
                     {sourceDisplay.sessionId && (
-                      <button
-                        type="button"
-                        className={styles.realtimeSessionId}
-                        title={`${t('monitoring.session_id')}: ${sourceDisplay.sessionId}`}
-                        aria-label={`${t('common.copy')} ${t('monitoring.session_id')} ${sourceDisplay.sessionLabel}`}
-                        onClick={() => void handleCopy(sourceDisplay.sessionId)}
-                      >
-                        <span>{sourceDisplay.sessionLabel}</span>
-                        <IconCopy size={11} />
-                      </button>
+                      <span className={styles.realtimeSessionId}>{sourceDisplay.sessionId}</span>
                     )}
                   </td>
                   <td>

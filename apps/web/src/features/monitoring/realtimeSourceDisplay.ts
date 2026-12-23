@@ -105,10 +105,8 @@ export const buildRealtimeSourceDisplay = (
   const clientIp = accountDisplayMode === 'full' ? firstReadable(row.clientIp) : '';
   const xForwardedFor = row.xForwardedFor?.trim() || '';
   const userAgent = row.userAgent?.trim() || '';
-  // 会话标识仅在完整模式提供给 IP 列和复制操作，缩写只用于列表展示。
+  // IP 列与请求元数据共用完整会话 ID，脱敏时不提供该值。
   const sessionId = accountDisplayMode === 'full' ? firstReadable(row.sessionId) : '';
-  const sessionLabel =
-    sessionId.length > 14 ? `${sessionId.slice(0, 8)}…${sessionId.slice(-5)}` : sessionId;
   const parentSessionId = row.parentSessionId?.trim() || '';
   const generateText =
     typeof row.generate === 'boolean' ? t(row.generate ? 'common.yes' : 'common.no') : '';
@@ -162,6 +160,5 @@ export const buildRealtimeSourceDisplay = (
     requestMetadataTitle,
     clientIp,
     sessionId,
-    sessionLabel,
   };
 };

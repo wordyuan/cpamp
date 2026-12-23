@@ -40,11 +40,8 @@ describe('buildRealtimeSourceDisplay request metadata', () => {
 
   it('keeps short session IDs intact and omits unavailable or masked IDs', () => {
     const item = { ...row, sessionId: ' sess-1234 ' };
-    expect(buildRealtimeSourceDisplay(item, t, 'full').sessionLabel).toBe('sess-1234');
-    expect(buildRealtimeSourceDisplay(item, t, 'masked')).toMatchObject({
-      sessionId: '',
-      sessionLabel: '',
-    });
+    expect(buildRealtimeSourceDisplay(item, t, 'full').sessionId).toBe('sess-1234');
+    expect(buildRealtimeSourceDisplay(item, t, 'masked').sessionId).toBe('');
     expect(buildRealtimeSourceDisplay({ ...row, sessionId: '-' }, t, 'full').sessionId).toBe('');
   });
 
