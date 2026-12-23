@@ -10658,17 +10658,23 @@ export function AccountsPage() {
           .filter(Boolean)
           .join(' ')}
       >
-        <div className={styles.batchSummary}>
-          <span>
-            {t('accounts.selected_count', {
-              count: selectionCount,
-            })}
+        <div className={styles.batchHeading}>
+          <div className={styles.batchSummary}>
+            <span>
+              {t('accounts.selected_count', {
+                count: selectionCount,
+              })}
+            </span>
+            <small>
+              {isSelectionMode || hasSelection
+                ? t('accounts.selection_mode_hint')
+                : t('accounts.batch_hint')}
+            </small>
+          </div>
+          <span className={styles.routingBadge} title={strategyName}>
+            {t('accounts.config_section_scheduling')}
+            <strong>{strategyLabel}</strong>
           </span>
-          <small>
-            {isSelectionMode || hasSelection
-              ? t('accounts.selection_mode_hint')
-              : t('accounts.batch_hint')}
-          </small>
         </div>
         <div className={styles.batchActions}>
           {!isSelectionMode && !hasSelection ? (
@@ -12869,12 +12875,6 @@ export function AccountsPage() {
       <section className={styles.controlsPanel}>
         <div className={styles.controlsTabsRow}>
           {renderViewTabs()}
-          {activeView === 'accounts' && (
-            <span className={styles.routingBadge} title={strategyName}>
-              {t('accounts.config_section_scheduling')}
-              <strong>{strategyLabel}</strong>
-            </span>
-          )}
           {renderPageActions()}
         </div>
       </section>

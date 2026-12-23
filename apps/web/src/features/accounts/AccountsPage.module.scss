@@ -314,6 +314,14 @@
   }
 }
 
+.batchHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
 .batchSummary {
   display: flex;
   flex-direction: column;
@@ -5735,7 +5743,6 @@
   gap: 6px;
   width: fit-content;
   max-width: 100%;
-  margin-right: auto;
   padding: 4px 8px;
   border-radius: 6px;
   font-size: 12px;
@@ -6683,8 +6690,12 @@
     grid-column: 1;
   }
 
+  // 未进入选择模式时仍保留列表标题栏中的调度策略。
   .batchBarIdle {
-    display: none;
+    .batchSummary,
+    .batchActions {
+      display: none;
+    }
   }
 
   .batchBar {
