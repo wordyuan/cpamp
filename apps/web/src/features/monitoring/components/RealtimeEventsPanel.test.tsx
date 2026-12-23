@@ -1051,7 +1051,7 @@ describe('RealtimeEventsPanel', () => {
     expect(maskedMarkup).not.toContain('Request metadata');
     expect(fullMarkup).toContain(`<details class="${styles.realtimeRequestMetadata}">`);
     expect(fullMarkup).toContain('<summary>Request metadata</summary>');
-    expect(fullMarkup).toContain('Client IP: 192.0.2.10');
+    expect(fullMarkup).not.toContain('Client IP: 192.0.2.10');
     expect(fullMarkup).toContain(
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'
     );
@@ -1069,12 +1069,13 @@ describe('RealtimeEventsPanel', () => {
 
   it('shows the full session ID as plain text under the IP only in full mode', () => {
     const sessionId = '01234567-abcd-1234-1234-abcdef098765';
-    const row = baseRow({ clientIp: '192.0.2.10', sessionId, parentSessionId: 'parent' });
+    const row = baseRow({ clientIp: '192.0.2.10', sessionId });
     const masked = renderPanel(row);
     expect(masked).not.toContain(sessionId);
     expect(masked).not.toContain(styles.realtimeSessionId);
 
     const full = renderPanel(row, { accountDisplayMode: 'full' });
+    expect(full).not.toContain('Request metadata');
     const ipCell = `<td class="${styles.monoCell} ${styles.realtimeClientIp}">`;
     expect(full).toContain(
       `${ipCell}192.0.2.10<span class="${styles.realtimeSessionId}">${sessionId}</span></td>`
@@ -1095,7 +1096,7 @@ describe('RealtimeEventsPanel', () => {
     expect(maskedMarkup).not.toContain('sess-98765');
     expect(maskedMarkup).not.toContain('parent-sess-43210');
 
-    expect(fullMarkup).toContain('Session ID (i18n): sess-98765');
+    expect(fullMarkup).not.toContain('Session ID (i18n): sess-98765');
     expect(fullMarkup).toContain('Parent session ID (i18n): parent-sess-43210');
     expect(fullMarkup).toContain('Generate (i18n): Yes (i18n)');
     expect(fullMarkup).toContain('Stream (i18n): No (i18n)');

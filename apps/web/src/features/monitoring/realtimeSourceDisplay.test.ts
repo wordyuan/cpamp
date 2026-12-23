@@ -6,7 +6,6 @@ const labels: Record<string, string> = {
   'monitoring.filter_provider': 'Provider',
   'monitoring.column_host': 'Host',
   'monitoring.source': 'Source',
-  'monitoring.client_ip': 'Client IP',
   'monitoring.x_forwarded_for_unverified': 'Forwarded chain (unverified)',
   'monitoring.user_agent': 'User-Agent',
 };
@@ -45,18 +44,19 @@ describe('buildRealtimeSourceDisplay request metadata', () => {
     expect(buildRealtimeSourceDisplay({ ...row, sessionId: '-' }, t, 'full').sessionId).toBe('');
   });
 
-  it('renders labeled request metadata in full mode', () => {
-    const display = buildRealtimeSourceDisplay(row, t, 'full');
+  it('keeps the client IP and session ID out of metadata and the source tooltip', () => {
+    const display = buildRealtimeSourceDisplay({ ...row, sessionId: 'sess-1234' }, t, 'full');
 
     expect(display.requestMetadataTitle).toBe(
       [
-        'Client IP: 192.0.2.10',
         'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8',
         'User-Agent: test-client/1.0',
       ].join('\n')
     );
     expect(display.clientIp).toBe('192.0.2.10');
-    expect(display.title).toContain('Client IP: 192.0.2.10');
+    expect(display.sessionId).toBe('sess-1234');
+    expect(display.title).not.toContain('192.0.2.10');
+    expect(display.title).not.toContain('sess-1234');
     expect(display.title).toContain(
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'
     );

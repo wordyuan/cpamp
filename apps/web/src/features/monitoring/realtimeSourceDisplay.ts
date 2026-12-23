@@ -101,12 +101,11 @@ export const buildRealtimeSourceDisplay = (
     metaCandidate && metaCandidate.label
       ? `${metaCandidate.label}: ${metaCandidate.value}`
       : metaCandidate?.value || '';
-  // 独立 IP 列与请求元数据共用脱敏规则，避免在提示文本中泄露地址。
+  // 客户端 IP 和会话 ID 仅在完整模式的独立列展示，不重复加入元数据和来源提示。
   const clientIp = accountDisplayMode === 'full' ? firstReadable(row.clientIp) : '';
+  const sessionId = accountDisplayMode === 'full' ? firstReadable(row.sessionId) : '';
   const xForwardedFor = row.xForwardedFor?.trim() || '';
   const userAgent = row.userAgent?.trim() || '';
-  // IP 列与请求元数据共用完整会话 ID，脱敏时不提供该值。
-  const sessionId = accountDisplayMode === 'full' ? firstReadable(row.sessionId) : '';
   const parentSessionId = row.parentSessionId?.trim() || '';
   const generateText =
     typeof row.generate === 'boolean' ? t(row.generate ? 'common.yes' : 'common.no') : '';
@@ -115,15 +114,11 @@ export const buildRealtimeSourceDisplay = (
   const requestMetadata =
     accountDisplayMode === 'full'
       ? [
-          clientIp ? `${t('monitoring.client_ip')}: ${clientIp}` : '',
           hasReadableRealtimeValue(xForwardedFor)
             ? `${t('monitoring.x_forwarded_for_unverified')}: ${xForwardedFor}`
             : '',
           hasReadableRealtimeValue(userAgent)
             ? `${t('monitoring.user_agent')}: ${userAgent}`
-            : '',
-          hasReadableRealtimeValue(sessionId)
-            ? `${t('monitoring.session_id')}: ${sessionId}`
             : '',
           hasReadableRealtimeValue(parentSessionId)
             ? `${t('monitoring.parent_session_id')}: ${parentSessionId}`
