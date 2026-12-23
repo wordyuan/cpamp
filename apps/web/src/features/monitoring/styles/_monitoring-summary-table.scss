@@ -709,18 +709,18 @@
   }
 
   .table.realtimeTable {
-    --realtime-col-source: 11.5%;
+    --realtime-col-source: 15%;
     --realtime-col-client-ip: 9%;
     --realtime-col-session-id: 10%;
     --realtime-col-model: 11%;
     --realtime-col-effort: 7%;
     --realtime-col-recent: 5%;
-    --realtime-col-status: 6%;
-    --realtime-col-success-rate: 6%;
-    --realtime-col-total-calls: 4.5%;
-    --realtime-col-tps: 5%;
+    --realtime-col-status: 5%;
+    --realtime-col-success-rate: 5.2%;
+    --realtime-col-total-calls: 4%;
+    --realtime-col-tps: 4.6%;
     --realtime-col-latency: 7%;
-    --realtime-col-time: 7%;
+    --realtime-col-time: 6.2%;
     --realtime-col-usage: 6%;
     --realtime-col-cost: 5%;
 
