@@ -709,8 +709,8 @@
   }
 
   .table.realtimeTable {
-    --realtime-col-source: 15%;
-    --realtime-col-client-ip: 9%;
+    --realtime-col-source: calc(24% - var(--realtime-col-client-ip));
+    --realtime-col-client-ip: max(7.5%, 125px);
     --realtime-col-session-id: 10%;
     --realtime-col-model: 11%;
     --realtime-col-effort: 7%;
