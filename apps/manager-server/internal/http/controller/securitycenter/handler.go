@@ -12,7 +12,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 )
 
-// New 仅接受管理员密钥。代理试读与采集使用相同规则，不回传原始请求头。
+// New 仅接受管理员密钥。清理接口按预览范围提交，不接受任意 SQL、封禁目标或查询条件。
 func New(a *app.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -60,6 +60,19 @@ func New(a *app.Context) http.HandlerFunc {
 		case "POST /usage-service/security-center/stop":
 			err = s.Stop(r.Context(), peer)
 			data = map[string]bool{"ok": err == nil}
+		case "POST /usage-service/security-center/history/preview":
+			var input struct{ Scope string }
+			if !decode(&input) {
+				return
+			}
+			data, err = s.PreviewHistory(r.Context(), input.Scope)
+		case "POST /usage-service/security-center/history/clear":
+			var input securitycenter.HistoryPreview
+			if !decode(&input) {
+				return
+			}
+			err = s.ClearHistory(r.Context(), input, peer)
+			data = input
 		case "POST /usage-service/security-center/proxy/preview":
 			var proxy securitycenter.PanelProxy
 			if !decode(&proxy) {
@@ -97,6 +110,10 @@ func New(a *app.Context) http.HandlerFunc {
 			data, err = s.Control(r.Context(), cmd, peer)
 		default:
 			response.MethodNotAllowed(w)
+			return
+		}
+		if err == securitycenter.ErrInvalidCleanup {
+			http.Error(w, "invalid or outdated history preview", 400)
 			return
 		}
 		if err != nil {

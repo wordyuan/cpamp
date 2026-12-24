@@ -1,4 +1,4 @@
-import type { Bans, BanSummary, Board, Item, Paging, Query, SecurityEvent } from './security';
+import type { Bans, BanSummary, Board, HistoryScope, Item, Paging, Query, SecurityEvent } from './security';
 
 const banned = Array.from({ length: 23 }, (_, i) => ({
   IP: '192.0.2.' + (15 + i), Jail: 'permanent', Until: '', Region: '中国 · 广东省 · 深圳市', Reason: '重复探测敏感路径',
@@ -15,12 +15,9 @@ export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
 
-// 示例地址使用固定的城市级归属地，确保同一 IP 在排行与事件明细中显示一致。
-export function demoBoard(q: Query): Board {
-  const now = Math.floor(Date.now() / 1000);
-  const Step = q.days === 1 ? 3600 : 86400;
-  const Since = now - q.days * 86400;
-  const events: SecurityEvent[] = Array.from({ length: q.tab === 'active' ? 0 : 320 }, (_, i) => {
+// 列表和清理预览共用同一批演示记录，包括仅在管理审计中显示的安全设置。
+function demoEvents(now: number): SecurityEvent[] {
+  const events: SecurityEvent[] = Array.from({ length: 320 }, (_, i) => {
     const [Kind, Status, Path, Method, Operation] = ([
       ['auth', 401, '/v0/management/config', 'GET', 'config_read'], ['scan', 404, '/.env', 'GET'],
       ['auth', 401, '/v0/management/auth-files', 'GET', 'files_list'], ['model_list', 401, '/v1/models', 'GET'],
@@ -48,12 +45,37 @@ export function demoBoard(q: Query): Board {
       Method, Operation,
       Risk: i % 9 === 0 && Kind === 'auth',
     };
-  }).filter(e => e.At >= Since && (!q.ip || e.IP === q.ip) && (!q.kind || e.Kind === q.kind)
+  });
+  events.unshift({
+    ID: events.length + 1, At: now, Source: 'System', Peer: '192.0.2.10', Kind: 'settings',
+    IP: '', Region: '', ISP: '', Method: 'PUT', Path: 'observe', Status: 200, Risk: false,
+  });
+  return events;
+}
+
+// 封禁记录只供查看。两个范围合并时按原始记录判断一次，避免重复计算共有请求。
+function canClearDemoEvent(kind: string, scope: HistoryScope) {
+  if (kind === 'ban') return false;
+  if (kind === 'settings') return scope !== 'events';
+  return scope !== 'audit' || !['scan', 'model', 'model_list'].includes(kind);
+}
+
+// 预览统计全部演示历史，不应用当前页面的日期、筛选和分页。
+export function demoHistoryCount(scope: HistoryScope) {
+  return demoEvents(Math.floor(Date.now() / 1000)).filter(e => canClearDemoEvent(e.Kind, scope)).length;
+}
+
+// 示例地址使用固定的城市级归属地，确保同一 IP 在排行与事件明细中显示一致。
+export function demoBoard(q: Query): Board {
+  const now = Math.floor(Date.now() / 1000);
+  const Step = q.days === 1 ? 3600 : 86400;
+  const Since = now - q.days * 86400;
+  const events = q.tab === 'active' ? [] : demoEvents(now).filter(e => e.At >= Since && (!q.ip || e.IP === q.ip) && (!q.kind || e.Kind === q.kind)
     && (!q.operation || e.Operation === q.operation)
     && (!q.source || e.Source === q.source) && (!q.path || e.Path === q.path || e.Reason === q.path)
     && (!q.status || String(e.Status) === q.status)
-    && (q.tab === 'bans' ? e.Kind === 'ban' : q.tab === 'events' ? e.Kind !== 'ban'
-      : q.tab === 'audit' ? !['scan', 'model', 'model_list'].includes(e.Kind) : true));
+    && (q.tab === 'bans' ? e.Kind === 'ban' : q.tab === 'audit' ? e.Kind === 'ban' || canClearDemoEvent(e.Kind, 'audit')
+      : canClearDemoEvent(e.Kind, 'events')));
   const suspicious = events.filter(e => ['auth', 'denied', 'model', 'model_list', 'scan'].includes(e.Kind));
   function group(label: (e: SecurityEvent) => string) {
     const result = new Map<string, Item>();

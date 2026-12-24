@@ -14,6 +14,7 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useAuthStore } from '@/stores';
 import { demoBans, demoBoard, demoLookup } from './demo';
+import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
@@ -50,7 +51,7 @@ function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
   </div>;
 }
 
-// 筛选和分页保留原始记录，疑似转发仅在当前页折叠，支持随时查看两侧的地址。
+// 清理预览绑定当前管理连接。清理后保留设置草稿，退出设置时再刷新列表。
 export function SecurityCenterPage() {
   const { i18n } = useTranslation();
   const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
@@ -78,6 +79,9 @@ export function SecurityCenterPage() {
   const [ip, setIp] = useState('');
   // 切换管理连接时卸载旧弹窗，取消尚未完成的批次，避免把已确认的地址发往其他实例。
   const [banApi, setBanApi] = useState<typeof api | null>(null);
+  const [cleanupApi, setCleanupApi] = useState<typeof api | null>(null);
+  const [cleared, setCleared] = useState(0);
+  const cleaning = cleanupApi === api;
   const activeBans = query.tab === 'active';
   const adding = banApi === api && activeBans;
   const [revision, setRevision] = useState(0);
@@ -214,6 +218,18 @@ export function SecurityCenterPage() {
       setActionError(true);
     } finally {
       setBusy(false);
+    }
+  }
+
+  // 退出设置时移除已清理的旧数据，避免刷新期间短暂显示旧记录。封禁列表保留原页码。
+  function closeSettings() {
+    setSettings(false);
+    setCleanupApi(null);
+    if (cleared > 0) {
+      setCleared(0);
+      setData(undefined);
+      setSummary(undefined);
+      if (tab !== 'bans') setQuery({ ...query, page: 1 });
     }
   }
 
@@ -391,7 +407,23 @@ export function SecurityCenterPage() {
       {!settings && bridgeError && <div role="alert">{t('无法读取 Fail2ban，当前封禁状态未知。', 'Fail2ban unavailable. Ban status unknown.')}</div>}
     </section>
     {settings && data && <Settings board={data} t={t} demo={demo} save={async cfg => { await api.save(cfg); setStopError(false); setAuditWarning(false); }}
-      checkStatus={api.status} preview={api.preview} previewProxy={api.previewProxy} close={() => setSettings(false)} />}
+      checkStatus={api.status} preview={api.preview} previewProxy={api.previewProxy} close={closeSettings}
+      historyCleanup={<div className={s.row}>
+        <Button type="button" size="xs" variant="secondary" className={s.cleanupButton} onClick={() => setCleanupApi(api)}>
+          {t('清理记录', 'Clear history')}
+        </Button>
+        {cleared > 0 && <small role="status">{t('已清理 ', 'Cleared ')}{cleared.toLocaleString()}
+          {t(' 条记录，当前封禁和封禁历史已保留。', ' records. Active bans and ban history are preserved.')}</small>}
+      </div>}
+    />}
+    {settings && cleaning && <HistoryCleanupDialog
+      api={demo ? null : api} initialScope={tab === 'audit' ? 'audit' : 'events'} t={t}
+      onClose={() => setCleanupApi(null)}
+      onCleared={count => {
+        setCleared(count);
+        setCleanupApi(null);
+      }}
+    />}
     {!settings && data && tab === 'overview' && <Overview key={query.days} data={data} pager={pager} bans={summary} t={t} inspect={address => changeTab('events', address)} />}
     {!settings && failed && !demo && <section className={s.panel}>
       <h3>{t('紧急解禁', 'Emergency unban')}</h3>
@@ -470,7 +502,10 @@ export function SecurityCenterPage() {
             {tab === 'audit' && <td>{e.Operation ? operations[e.Operation]?.label ?? '—' : '—'}</td>}
             <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
               ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
-            <td>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</td><td>{e.Status || '—'}</td>
+            <td>{e.Kind === 'cleanup'
+              ? <>{e.Path === 'both' ? t('安全事件和管理审计', 'Events and audit') : e.Path === 'events' ? tabs.events : tabs.audit} · {e.Reason} {t('条', 'records')}</>
+              : <>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</>}</td>
+            <td>{e.Status || '—'}</td>
           </tr>;
         })}</tbody>
       </table></div>

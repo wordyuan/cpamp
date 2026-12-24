@@ -28,7 +28,7 @@ import (
 	proxysvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/proxy"
 )
 
-// New 注册安全中心管理端点，复用现有日志中间件的响应状态。
+// New 注册安全中心管理端点，按请求结束时的面板实例、状态和实际响应来源采集。
 func New(appCtx *app.Context) http.Handler {
 	healthHandler := &healthcontroller.Handler{ServiceID: appCtx.ServiceID}
 	systemHandler := &systemcontroller.Handler{App: appCtx}
@@ -71,8 +71,8 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc("/apple-touch-icon.png", panelHandler.AppleTouchIcon)
 	mux.HandleFunc("/", rootHandler(appCtx, usageHandler, modelPriceHandler, apiKeyAliasHandler, accountActionHandler, codexInspectionHandler, dashboardHandler, monitoringHandler, quotaSnapshotHandler, managerConfigHandler, proxyHandler))
 
-	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), func(r *http.Request, status int) {
-		appCtx.SecurityCenter.Observe(r, status)
+	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), func(r *http.Request, status int, fromCPA bool) {
+		appCtx.SecurityCenter.Observe(r, status, fromCPA)
 	})))
 }
 

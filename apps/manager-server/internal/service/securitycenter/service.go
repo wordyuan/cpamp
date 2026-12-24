@@ -45,6 +45,7 @@ type Service struct {
 	stopFile       string
 	stopWarning    atomic.Bool
 	storagePercent atomic.Int64
+	reclaimHistory atomic.Bool
 	overviewMu     sync.Mutex
 	overviews      map[int64]*overviewEntry
 	healthMu       sync.Mutex
@@ -57,7 +58,7 @@ type Service struct {
 	resetCleanup   int64
 }
 
-// 达到软上限时为设置、封禁与解禁审计预留空间，保留期内不主动删除事件。
+// 达到软上限时为设置、清理、封禁与解禁审计预留空间。
 const storagePausePercent = 95
 
 var errStoragePressure = errors.New("security storage collection paused")
@@ -325,7 +326,7 @@ func (s *Service) save(ctx context.Context, c Config, peer string) error {
 	return nil
 }
 
-// 日志采集、面板队列和封禁独立运行，关闭数据库前等待后台任务退出。
+// 采集关闭时仍分批回收管理员已清理的记录，原有按保留天数过期的逻辑仅在采集开启时运行。
 func (s *Service) Run(ctx context.Context) {
 	var workers sync.WaitGroup
 	workers.Go(func() { s.consumePanel(ctx) })
@@ -334,7 +335,7 @@ func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	next := map[string]time.Time{}
-	var cleanup time.Time
+	var cleanup, reclaim time.Time
 	var paused *Config
 	for {
 		select {
@@ -346,25 +347,38 @@ func (s *Service) Run(ctx context.Context) {
 		case <-tick.C:
 		}
 		cfg := s.cfg.Load()
-		if cfg.Mode == "off" {
-			continue
-		}
-		if time.Now().After(cleanup) {
-			res, err := s.db.ExecContext(ctx, "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at<? LIMIT 2000)", time.Now().AddDate(0, 0, -cfg.Days).Unix())
-			cleanup = time.Now().Add(time.Minute)
-			if err == nil {
-				err = s.measureStorage(ctx)
+		// 启动和手动清理后按批回收，之后每小时复查已离开防护窗口的记录。
+		reclaimDue := s.reclaimHistory.Swap(false) || time.Now().After(reclaim)
+		expireDue := cfg.Mode != "off" && time.Now().After(cleanup)
+		var reclaimErr, expireErr error
+		if reclaimDue {
+			var n int64
+			n, reclaimErr = s.pruneCleared(ctx)
+			switch {
+			case reclaimErr != nil:
+				reclaim = time.Now().Add(time.Minute)
+			case n == 2000:
+				reclaim = time.Now()
+			default:
+				reclaim = time.Now().Add(time.Hour)
 			}
-			if err != nil {
-				s.report(cfg, "Storage", Health{}, err)
-			} else {
-				s.report(cfg, "Storage", Health{}, nil)
-				if n, _ := res.RowsAffected(); n == 2000 {
+		}
+		if expireDue {
+			var res sql.Result
+			res, expireErr = s.db.ExecContext(ctx, "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at<? LIMIT 2000)", time.Now().AddDate(0, 0, -cfg.Days).Unix())
+			cleanup = time.Now().Add(time.Minute)
+			if expireErr == nil {
+				var n int64
+				n, expireErr = res.RowsAffected()
+				if n == 2000 {
 					cleanup = time.Now()
 				}
 			}
 		}
-		if s.storagePercent.Load() >= storagePausePercent {
+		if reclaimDue || expireDue {
+			s.report(cfg, "Storage", Health{}, errors.Join(reclaimErr, expireErr, s.measureStorage(ctx)))
+		}
+		if cfg.Mode == "off" || s.storagePercent.Load() >= storagePausePercent {
 			continue
 		}
 		seen := map[string]bool{}

@@ -74,7 +74,7 @@ func TestPanelProxyAudit(t *testing.T) {
 			t.Fatalf("%+v: %v %v", tc, result, err)
 		}
 	}
-	s.Observe(r, 401)
+	s.Observe(r, 401, false)
 	select {
 	case item := <-s.inbox:
 		if item.event.Eligible {
@@ -90,6 +90,107 @@ func TestPanelProxyAudit(t *testing.T) {
 	if err != nil || len(board.Events) != 1 || board.Events[0].Peer != "172.24.0.1" ||
 		board.Events[0].Kind != "auth" || board.Events[0].Operation != "" {
 		t.Fatal(board.Events, err)
+	}
+}
+
+// 独立采集只接受已启用的 CPA 来源。来源尚未就绪或失联时保留面板副本，不能因其他来源正常而跳过。
+func TestIndependentPanelLogging(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	c.Sources = append(c.Sources, Source{Name: "file", Kind: "cpa", Zone: "UTC", Interval: 5, Paths: []string{"main.log"}})
+	for _, name := range []string{"CPAMP", "missing", "file"} {
+		c.ForwardedLogSource = name
+		if err := s.Save(ctx, c, "peer"); err == nil {
+			t.Fatal("accepted invalid source", name)
+		}
+	}
+	c.Sources[2].Enabled = true
+	if err := s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := s.cfg.Load()
+	r := httptest.NewRequest("GET", loginPath, nil)
+	check := func(want int) {
+		t.Helper()
+		s.Observe(r, 200, true)
+		if len(s.inbox) != want {
+			t.Fatalf("panel events got %d, want %d", len(s.inbox), want)
+		}
+		if want != 0 {
+			<-s.inbox
+		}
+	}
+	s.report(cfg, "CPA", Health{}, nil)
+	check(1)
+	s.report(cfg, "file", Health{}, errors.New("unavailable"))
+	check(1)
+	s.report(cfg, "file", Health{More: true}, nil)
+	check(1)
+	s.report(cfg, "file", Health{}, nil)
+	check(0)
+	s.health["file"] = Health{At: time.Now().Unix() - 60}
+	check(1)
+}
+
+// 同一次凭证下载分别经过面板审计和 CPA 日志解析。折叠标记不得改写任一侧的地址或筛选结果。
+func TestForwardedDownloadAudit(t *testing.T) {
+	for _, header := range []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"} {
+		t.Run(header, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := Open(t.TempDir(), nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			c := defaults()
+			c.Mode = "observe"
+			c.Sources[0].Zone = "UTC"
+			c.PanelProxy = PanelProxy{Header: header, Peers: []string{"172.24.0.1"}}
+			if err = s.Save(ctx, c, "admin"); err != nil {
+				t.Fatal(err)
+			}
+			const path = "/v0/management/auth-files/download"
+			r := httptest.NewRequest("GET", path+"?name=test", nil)
+			r.RemoteAddr = "172.24.0.1:1234"
+			r.Header.Set(header, "203.0.113.9")
+			s.Observe(r, 200, true)
+			if len(s.inbox) != 1 {
+				t.Fatal("missing panel request")
+			}
+			item := <-s.inbox
+			stamp := time.Unix(item.event.At, 0).UTC().Format(time.DateTime)
+			line := fmt.Sprintf(`[%s] [--------] [info ] [gin_logger.go:112] 200 | 8ms | 172.22.0.1 | GET "%s?name=test"`, stamp, path)
+			upstream := c.Sources[0].parse([]string{line})
+			if err = s.record(ctx, item.cfg, append([]Event{item.event}, upstream...), "", "", false); err != nil {
+				t.Fatal(err)
+			}
+			for _, tab := range []string{"events", "audit"} {
+				q := url.Values{"tab": {tab}}
+				d, err := s.Board(ctx, q)
+				if err != nil || len(d.Events) < 2 {
+					t.Fatal(tab, d.Events, err)
+				}
+				cpa, panel := d.Events[0], d.Events[1]
+				if cpa.Source != "CPA" || cpa.IP != "172.22.0.1" || cpa.PossiblePanelID != panel.ID ||
+					panel.Source != "CPAMP" || panel.IP != "203.0.113.9" || panel.Peer != "172.24.0.1" {
+					t.Fatal(tab, cpa, panel)
+				}
+				for _, e := range []Event{cpa, panel} {
+					q.Set("ip", e.IP)
+					filtered, err := s.Board(ctx, q)
+					if err != nil || filtered.Total != 1 || len(filtered.Events) != 1 ||
+						filtered.Events[0].ID != e.ID || filtered.Events[0].PossiblePanelID != 0 {
+						t.Fatal(tab, e.IP, filtered.Events, err)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -563,7 +664,7 @@ func TestSecurityCenterCursorAndReplay(t *testing.T) {
 	if err = s.Save(ctx, c, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
-	s.Observe(httptest.NewRequest("GET", "/v0/management/config", nil), 401)
+	s.Observe(httptest.NewRequest("GET", "/v0/management/config", nil), 401, false)
 	if len(s.inbox) > 0 {
 		t.Fatal("still enabled")
 	}

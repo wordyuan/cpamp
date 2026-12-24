@@ -217,6 +217,23 @@ func (s *Service) ProxyV8APIKeysConfig(w http.ResponseWriter, r *http.Request, w
 	s.proxyToSavedSetup(w, r, writeError, true, false)
 }
 
+// 管理接口和模型列表共用响应来源标记。只有上游响应通过代理校验才能由 CPA 日志接管。
+// 不向客户端或上游传递标记，缺少审计能力的 ResponseWriter 按原流程处理。
+func serveCPAProxy(w http.ResponseWriter, r *http.Request, proxy *httputil.ReverseProxy) {
+	if recorder, ok := w.(interface{ MarkCPAResponse() }); ok {
+		modify := proxy.ModifyResponse
+		proxy.ModifyResponse = func(resp *http.Response) error {
+			if err := modify(resp); err != nil {
+				return err
+			}
+			recorder.MarkCPAResponse()
+			return nil
+		}
+	}
+	proxy.ServeHTTP(newNoInformationalResponseWriter(w), sanitizeInboundProxyRequest(r))
+}
+
+// 仅将实际转发并收到有效响应的请求交给 CPA 采集，保留本地校验及代理错误的审计。
 func (s *Service) proxyToSavedSetup(w http.ResponseWriter, r *http.Request, writeError func(http.ResponseWriter, int, error), useSavedManagementKey bool, rewritePluginOrigin bool) {
 	writeError = wrapWriteErrorClosingUnreadBody(r, writeError)
 	if !IsCanonicalProxyRequest(r) {
@@ -389,7 +406,7 @@ func (s *Service) proxyToSavedSetup(w http.ResponseWriter, r *http.Request, writ
 		clearUpstreamResponseTrailers(response)
 		return s.restoreInspectionOwnershipDetached(r.Context(), ownershipItemsNotMutated(revokedOwnership, mutation))
 	}
-	proxy.ServeHTTP(newNoInformationalResponseWriter(w), sanitizeInboundProxyRequest(r))
+	serveCPAProxy(w, r, proxy)
 }
 
 func (s *Service) acquireAuthFileMutation(
@@ -2159,6 +2176,7 @@ func isJSONContentType(value string) bool {
 	return contentType == "application/json" || strings.HasSuffix(contentType, "+json")
 }
 
+// ProxyModelList 与管理转发共用 CPA 响应标记，保留本地方法和路径拒绝。
 func (s *Service) ProxyModelList(w http.ResponseWriter, r *http.Request, writeError func(http.ResponseWriter, int, error), methodNotAllowed func(http.ResponseWriter)) {
 	writeError = wrapWriteErrorClosingUnreadBody(r, writeError)
 	methodNotAllowed = wrapMethodNotAllowedClosingUnreadBody(r, methodNotAllowed)
@@ -2205,7 +2223,7 @@ func (s *Service) ProxyModelList(w http.ResponseWriter, r *http.Request, writeEr
 	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeError(w, http.StatusBadGateway, err)
 	}
-	proxy.ServeHTTP(newNoInformationalResponseWriter(w), sanitizeInboundProxyRequest(r))
+	serveCPAProxy(w, r, proxy)
 }
 
 func isModelListPath(path string) bool {

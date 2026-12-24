@@ -19,6 +19,7 @@ type Config struct {
 	Sources            []Source
 	Rules              []Rule
 	DisabledOperations []string
+	ForwardedLogSource string
 	PanelProxy         PanelProxy
 }
 
@@ -127,7 +128,7 @@ func (src Source) validate() error {
 	return nil
 }
 
-// 保存及启动时校验代理、规则、来源和审计选项，拒绝不完整的代理配置。
+// 独立采集只能指定已启用的 CPA 来源，空值保留面板完整采集。
 func (c Config) validate() error {
 	if err := c.PanelProxy.validate(); err != nil {
 		return err
@@ -148,6 +149,7 @@ func (c Config) validate() error {
 	}
 	names := map[string]bool{}
 	paths := map[string]bool{}
+	forwarded := c.ForwardedLogSource == ""
 	for _, src := range c.Sources {
 		if err := src.validate(); err != nil {
 			return err
@@ -157,6 +159,9 @@ func (c Config) validate() error {
 		}
 		names[src.Name], names["/"+src.Kind] = true, true
 		if src.Enabled {
+			if src.Kind != "panel" && src.Name == c.ForwardedLogSource {
+				forwarded = true
+			}
 			for _, p := range src.Paths {
 				if paths[p] {
 					return errors.New("duplicate path")
@@ -164,6 +169,9 @@ func (c Config) validate() error {
 				paths[p] = true
 			}
 		}
+	}
+	if !forwarded {
+		return errors.New("invalid forwarded log source")
 	}
 	seen := map[string]bool{}
 	for _, r := range c.Rules {

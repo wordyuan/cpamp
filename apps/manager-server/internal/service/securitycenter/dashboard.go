@@ -144,7 +144,7 @@ func (s *Service) cachedOverview(ctx context.Context, days int64, q url.Values) 
 
 const suspectFilter = " AND (kind IN ('auth','denied','scan','model','model_list') OR risk=1)"
 
-// 操作按采集时写入的固定标识精确筛选，在计数和分页前应用。
+// 清理边界和筛选条件统一在计数、汇总和分页前生效，封禁历史始终独立查询。
 func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	where := "at>=? AND at<=?"
 	args := []any{d.Since, d.Now}
@@ -161,11 +161,13 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	}
 	switch q.Get("tab") {
 	case "audit":
-		where += " AND kind IN ('auth','denied','access','change','request_error','settings','ban','unban','failure','pending')"
+		where += " AND (" + visibleAudit + " OR " + banKinds + " OR kind='cleanup')"
 	case "bans":
-		where += " AND kind IN ('ban','unban','failure','pending')"
-	case "events":
-		where += " AND kind NOT IN ('settings','ban','unban','failure','pending')"
+		where += " AND " + banKinds
+	case "events", "overview":
+		where += " AND " + visibleEvents
+	default:
+		where += " AND (" + visibleEvents + " OR " + visibleAudit + " OR " + banKinds + " OR kind='cleanup')"
 	}
 	return where, args
 }

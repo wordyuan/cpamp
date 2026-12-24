@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { SecurityCenterPage } from './SecurityCenterPage';
 import { demoBoard } from './demo';
+import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Settings } from './Settings';
 import { empty } from './security';
@@ -38,6 +39,101 @@ describe('SecurityCenter', () => {
     expect(demoBoard({ ...q, ip, page: 2 }).Events?.every(v => v.IP === ip)).toBe(true);
     expect(demoBoard({ ...q, tab: 'bans' }).Events?.every(v => v.Kind === 'ban')).toBe(true);
     expect(demoBoard({ ...q, ip: '127.0.0.1' }).Total).toBe(0);
+  });
+
+  it('previews only the selected history and confirms the latest snapshot without touching bans', async () => {
+    const q = { ...empty, tab: 'events' as const, days: 1, page: 1, pageSize: 10 };
+    const board = demoBoard(q);
+    board.Bridge = false;
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    const get = vi.mocked(axios.get).mockResolvedValue({ data: board });
+    const plan = { Scope: 'both', Count: 15, ThroughID: 32 };
+    const post = vi.mocked(axios.post)
+      .mockResolvedValueOnce({ data: { Scope: 'events', Count: 10, ThroughID: 30 } })
+      .mockResolvedValueOnce({ data: plan })
+      .mockResolvedValueOnce({ data: plan })
+      .mockResolvedValueOnce({ data: { Scope: 'audit', Count: 0, ThroughID: 0 } });
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const tab = (name: string) => view.root.findByProps({ role: 'tab', id: 'security-tab-' + name }).props.onClick();
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      await act(async () => tab('events'));
+      expect(button('清理记录')).toBeUndefined();
+      await act(async () => button('安全设置').props.onClick());
+      const allow = () => view.root.findByProps({ 'aria-label': '保护名单' });
+      await act(async () => allow().props.onChange({ target: { value: '192.0.2.11' } }));
+      await act(async () => button('清理记录').props.onClick());
+      expect(post.mock.calls[0][1]).toEqual({ Scope: 'events' });
+      expect(JSON.stringify(view.toJSON())).toContain('预计清理 10 条记录');
+      const range = view.root.findAllByType(Select).find(v => v.props.ariaLabel === '清理范围')!;
+      await act(async () => range.props.onChange('both'));
+      expect(post.mock.calls[1][1]).toEqual({ Scope: 'both' });
+      expect(post).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(view.toJSON())).toContain('预计清理 15 条记录');
+      await act(async () => button('确认清理').props.onClick());
+      expect(post.mock.calls[2][0]).toMatch(/history\/clear$/);
+      expect(post.mock.calls[2][1]).toEqual(plan);
+      expect(JSON.stringify(view.toJSON())).toContain('当前封禁和封禁历史已保留');
+      expect(allow().props.value).toBe('192.0.2.11');
+      expect(axios.put).not.toHaveBeenCalled();
+      await act(async () => button('返回').props.onClick());
+      expect(get.mock.calls.at(-1)?.[1]?.params).toMatchObject({ tab: 'events', page: 1 });
+      await act(async () => tab('audit'));
+      expect(button('清理记录')).toBeUndefined();
+      await act(async () => button('安全设置').props.onClick());
+      await act(async () => button('清理记录').props.onClick());
+      expect(post.mock.calls[3][1]).toEqual({ Scope: 'audit' });
+      expect(button('确认清理').props.disabled).toBe(true);
+      await act(async () => view.root.findByType(HistoryCleanupDialog).props.onClose());
+      await act(async () => button('返回').props.onClick());
+      await act(async () => tab('bans'));
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-ban-view-bans' }).props.onClick());
+      expect(button('清理记录')).toBeUndefined();
+      expect(post).toHaveBeenCalledTimes(4);
+    } finally {
+      await act(async () => view?.unmount());
+      get.mockReset();
+      post.mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('selects an enabled CPA source for independent logging without granting ban permission', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    const save = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
+          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={vi.fn()} />);
+      });
+      const strategy = () => view.root.findAllByType(Select).find(v => v.props.ariaLabel === '日志采集策略')!;
+      const source = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '启用')!;
+      expect(strategy().props.value).toBe('');
+      expect(strategy().props.options).toEqual([
+        { value: '', label: '完整采集（默认）' }, { value: 'CPA', label: '独立采集 · CPA' },
+      ]);
+      await act(async () => strategy().props.onChange('CPA'));
+      expect(JSON.stringify(view.toJSON())).toContain('面板不再另存客户端 IP');
+      await act(async () => source().props.onChange(false));
+      expect(strategy().props.value).toBe('');
+      expect(strategy().props.options).toHaveLength(1);
+      await act(async () => source().props.onChange(true));
+      await act(async () => strategy().props.onChange('CPA'));
+      const submit = view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes('保存设置')))!;
+      await act(async () => submit.props.onClick());
+      expect(save.mock.calls[0][0]).toMatchObject({ ForwardedLogSource: 'CPA', Sources: board.Config.Sources });
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 
   it('previews the panel proxy draft without saving or changing CPA trust', async () => {
@@ -388,6 +484,48 @@ describe('SecurityCenter', () => {
       }
       expect(trust().props.checked).toBe(false);
       expect(trust().props.disabled).toBe(true);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('previews demo history only in operation logging settings without contacting the server', async () => {
+    const q = { ...empty, days: 30, page: 1, pageSize: 10 };
+    const events = demoBoard({ ...q, tab: 'events' }).Total;
+    const audit = demoBoard({ ...q, tab: 'audit' }).Total - demoBoard({ ...q, tab: 'bans' }).Total;
+    const settings = demoBoard({ ...q, tab: 'audit', kind: 'settings' }).Total;
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.mocked(axios.post).mockClear();
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      const range = () => view.root.findAllByType(Select).find(v => v.props.ariaLabel === '清理范围')!;
+      const checkCount = (count: number) => {
+        expect(JSON.stringify(view.toJSON())).toContain('预计清理 ' + count + ' 条记录');
+        expect(button('确认清理').props.disabled).toBe(true);
+      };
+      for (const tab of ['overview', 'events', 'audit']) {
+        await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-' + tab }).props.onClick());
+        expect(button('清理记录')).toBeUndefined();
+        await act(async () => button('安全设置').props.onClick());
+        expect(button('清理记录').props.className).toContain('btn-secondary');
+        expect(button('清理记录').props.disabled).toBeFalsy();
+        await act(async () => button('清理记录').props.onClick());
+        expect(JSON.stringify(view.toJSON())).toContain('演示模式仅供预览');
+        expect(range().props.value).toBe(tab === 'audit' ? 'audit' : 'events');
+        checkCount(tab === 'audit' ? audit : events);
+        await act(async () => range().props.onChange('both'));
+        checkCount(events + settings);
+        await act(async () => button('确认清理').props.onClick());
+        checkCount(events + settings);
+        await act(async () => view.root.findByType(HistoryCleanupDialog).props.onClose());
+        await act(async () => button('返回').props.onClick());
+      }
+      expect(axios.post).not.toHaveBeenCalled();
     } finally {
       await act(async () => view?.unmount());
       vi.unstubAllGlobals();

@@ -18,6 +18,7 @@
     font-size: 13px;
   }
   :global(.input) { padding-block: 0; }
+  .cleanupButton:not(:hover) { background: var(--app-surface-strong); }
   textarea { min-width: 0; resize: vertical; font: inherit; font-size: 13px; }
   label:has(input[type='checkbox']) {
     min-width: 0;

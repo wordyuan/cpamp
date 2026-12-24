@@ -23,6 +23,7 @@ export type ProxyPreview = {
 
 export type Config = {
   PanelProxy?: PanelProxy;
+  ForwardedLogSource?: string;
   Mode: 'off' | 'observe' | 'protect';
   Days: number;
   Allow: string[];
@@ -102,6 +103,8 @@ export type Preview = { Binding?: string; Lines: number; Matched: number; Files:
 export type Filters = { ip: string; kind: string; operation: string; status: string; source: string; path: string };
 export const empty = { ip: '', kind: '', operation: '', status: '', source: '', path: '' };
 export type Tab = 'overview' | 'events' | 'audit' | 'bans';
+export type HistoryScope = 'events' | 'audit' | 'both';
+export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number };
 export type Paging = { page: number; pageSize: number };
 export type Query = Filters & Paging & { tab: Tab | 'active'; days: number };
 export type Translate = (zh: string, en: string) => string;
@@ -115,6 +118,7 @@ export function labels(t: Translate): Record<string, string> {
     request_error: t('管理请求失败', 'Admin request failed'),
     change: t('管理写请求', 'Admin write request'), access: t('管理读取', 'Admin read'),
     settings: t('安全设置', 'Security settings'), pending: t('结果待核实', 'Pending'),
+    cleanup: t('清理历史记录', 'History cleared'),
     ban: t('封禁', 'Ban'), unban: t('解禁', 'Unban'), failure: t('操作异常', 'Action error'),
   };
 }
@@ -201,7 +205,7 @@ export function operationDetails(t: Translate): Record<string, { label: string; 
   };
 }
 
-// 代理试读仅提交策略草稿，由服务端从当前管理请求识别直连对端与客户端。
+// 历史清理只提交预览返回的范围、记录上限和总数，不附带页面筛选条件。
 export function securityApi(base: string, key: string) {
   const url = normalizeUsageServiceBase(base).replace(/\/+$/, '') + '/usage-service/security-center';
   const options = { headers: { Authorization: 'Bearer ' + key }, timeout: 12000 };
@@ -215,6 +219,10 @@ export function securityApi(base: string, key: string) {
     lookup: async (IPs: string[], signal: AbortSignal) =>
       (await axios.post<BanSummary>(url + '/ban', { Action: 'lookup', IPs }, { ...options, signal })).data,
     stop: () => axios.post(url + '/stop', {}, options),
+    previewHistory: async (Scope: HistoryScope, signal: AbortSignal) =>
+      (await axios.post<HistoryPreview>(url + '/history/preview', { Scope }, { ...options, signal })).data,
+    clearHistory: async (preview: HistoryPreview, signal: AbortSignal) =>
+      (await axios.post<HistoryPreview>(url + '/history/clear', preview, { ...options, signal })).data,
     save: (config: Config) => axios.put(url, config, options),
     previewProxy: async (proxy: PanelProxy) =>
       (await axios.post<ProxyPreview>(url + '/proxy/preview', proxy, options)).data,

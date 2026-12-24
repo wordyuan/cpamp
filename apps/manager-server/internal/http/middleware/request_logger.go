@@ -6,14 +6,14 @@ import (
 	"time"
 )
 
-// RequestLogger 在请求完成后通知可选的非阻塞审计队列，不改变响应处理。
-func RequestLogger(next http.Handler, after ...func(*http.Request, int)) http.Handler {
+// RequestLogger 将最终状态和 CPA 响应来源一起交给审计，客户端请求头不能设置来源。
+func RequestLogger(next http.Handler, after ...func(*http.Request, int, bool)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
 		for _, observe := range after {
-			observe(r, recorder.status)
+			observe(r, recorder.status, recorder.fromCPA)
 		}
 		loggedPath := ""
 		if r != nil && r.URL != nil {
@@ -49,7 +49,13 @@ func sanitizeLoggedPath(p string) string {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status  int
+	fromCPA bool
+}
+
+// MarkCPAResponse 由反向代理接受最终响应后调用，面板本地错误和鉴权拒绝不会标记。
+func (r *statusRecorder) MarkCPAResponse() {
+	r.fromCPA = true
 }
 
 func (r *statusRecorder) WriteHeader(status int) {
