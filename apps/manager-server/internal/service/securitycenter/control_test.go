@@ -74,8 +74,11 @@ func TestSecurityCenterBridgeRules(t *testing.T) {
 	}
 	s.epoch = time.Now().Add(-time.Minute).UnixNano()
 	ip := "8.8.8.8"
-	e := Event{Source: "CPA", Kind: "auth", IP: ip, At: time.Now().Unix(), Eligible: true}
-	batch := []Event{e, e, e, e, e, e}
+	e := Event{Source: "CPA", Kind: "auth", Method: "GET", Path: "/v0/management/config", Status: 401, IP: ip, At: time.Now().Unix(), Eligible: true}
+	batch := make([]Event, c.Rules[0].Count)
+	for i := range batch {
+		batch[i] = e
+	}
 	if err = s.record(ctx, s.cfg.Load(), batch, "", "", true); err != nil || len(commands) != 0 {
 		t.Fatal("replay", err)
 	}
@@ -88,7 +91,7 @@ func TestSecurityCenterBridgeRules(t *testing.T) {
 	if cmd := <-commands; cmd.IP != ip || cmd.Jail != "auto" || cmd.Action != "ban" {
 		t.Fatal(cmd)
 	}
-	e.Kind = "access"
+	e.Kind, e.Status = "access", 200
 	if err = s.record(ctx, s.cfg.Load(), []Event{e}, "", "", false); err != nil {
 		t.Fatal(err)
 	}

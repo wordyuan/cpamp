@@ -325,13 +325,20 @@ export function SecurityCenterPage() {
       {failures.map(([name, h]) => <div key={name} role="alert">{name} · {h.Error === 'binding_changed'
         ? t('CPA 地址已改变，请核对新来源并重新保存设置。', 'CPA address changed. Verify the new source and save settings.')
         : h.Error === 'oversized'
-        ? t('单条日志超过 2 MiB，已保留进度。请核查 CPA 日志或切换文件采集。', 'Log entry over 2 MiB. Cursor preserved. Check CPA logs or switch to files.')
+        ? t('单条响应过大，无法安全跳过。已保留进度并将在稍后重试，请核查 CPA 日志或切换文件采集。', 'Oversized response. Cursor retained for retry. Check CPA logs or switch to files.')
         : h.Error === 'auth_rejected'
         ? t('认证被拒，已暂停读取。修正连接后重新保存安全设置。', 'Authentication rejected. Fix the connection and save settings to resume.')
         : t('处理失败，请检查日志源、存储与桥接。', 'Processing failed. Check source, storage and bridge.')}</div>)}
       {stopError && <div role="alert">{t('停用未确认，请检查当前模式、存储和宿主机桥接。', 'Stop not confirmed. Check mode, storage and the host bridge.')}</div>}
       {(data?.StopWarning || auditWarning) && <div role="alert">{t('安全存储写入异常，防护已暂停。操作审计或停用状态可能未持久化，请在重启前检查磁盘并重新保存设置。', 'Storage write failed. Protection paused. Check disk and save settings again before restarting. Audit or stop state may be incomplete.')}</div>}
-      {data && data.StoragePercent >= 80 && <div role="alert">{t('安全库已用 ', 'Security database usage ')}{data.StoragePercent}% · {t('请检查磁盘和保留天数。', 'Check disk space and retention.')}</div>}
+      {data && !data.CollectionPaused && data.StoragePercent >= 80 && <div role="alert">{t('安全库已用 ', 'Security database usage ')}{data.StoragePercent}% · {t('请检查磁盘和保留天数。', 'Check disk space and retention.')}</div>}
+      {data?.CollectionPaused && <div role="alert">{data.StoragePercent}% · {t(
+        '安全库已达容量保护阈值，暂停新事件采集。请缩短保留天数或释放容量，清理后自动恢复。面板队列中的新事件可能丢失。',
+        'Collection paused at the storage threshold. Reduce retention or free capacity. Collection resumes after cleanup. New panel events may be lost.'
+      )}</div>}
+      {!!data?.Late && <small>{t('本次运行超时到达、仅记录的可信事件 ', 'Late trusted events recorded without enforcement ')}{data.Late}</small>}
+      {Object.entries(data?.Health ?? {}).map(([name, h]) => h.Skipped
+        ? <small key={name}>{name} · {t('已跳过超长日志行 ', 'Oversized lines skipped ')}{h.Skipped}</small> : null)}
       {!!data?.Queued && <small>{t('待执行封禁 ', 'Queued bans ')}{data.Queued} · {t('重试中 ', 'Retrying ')}{data.Retrying}</small>}
       {!!data?.Dropped && <div role="alert">{t('本次运行丢弃的面板事件 ', 'Dropped panel events ')}{data.Dropped}</div>}
       {failed && <div role="alert">{t('安全中心读取失败，请检查管理权限和服务状态。', 'Security Center unavailable. Check permissions and service status.')}</div>}
@@ -358,6 +365,7 @@ export function SecurityCenterPage() {
           </Button>
         </div>
       </div>
+      {data.Bridge && <small>{t('名单仅反映 Fail2ban 记录。防火墙和 Cloudflare 的实际拦截效果需单独验证。', 'This list reflects Fail2ban records. Verify firewall and Cloudflare enforcement separately.')}</small>}
       {!data.Bridge && <small>{t('未配置宿主机桥接，请先完成 Fail2ban 部署。', 'Install the Fail2ban host bridge first.')}</small>}
       <div className={s.banBar}>
         <Input aria-label={t('解禁 IP', 'IP to release')} placeholder={t('输入要解禁的 IPv4 / IPv6', 'IPv4 / IPv6 to release')}

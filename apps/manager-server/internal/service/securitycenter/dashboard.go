@@ -18,7 +18,8 @@ type Dashboard struct {
 	Config                                                 *Config
 	Health                                                 map[string]Health
 	Now, Since, Step, Failures, Hosts, Denied, High, Total int64
-	Dropped                                                uint64
+	Dropped, Late                                          uint64
+	CollectionPaused                                       bool
 	Page                                                   int
 	Sources, Types, Routes, Trend, IPs, Regions            []Item
 	Events                                                 []Event
@@ -88,9 +89,11 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 	}
 	d.Config = s.cfg.Load()
 	d.Dropped = s.dropped.Load()
+	d.Late = s.late.Load()
 	d.Bridge = s.socket != ""
 	d.StopWarning = s.stopWarning.Load()
 	d.StoragePercent = s.storagePercent.Load()
+	d.CollectionPaused = d.StoragePercent >= storagePausePercent && d.Config.Mode != "off"
 	d.Health = map[string]Health{}
 	s.healthMu.Lock()
 	for k, v := range s.health {

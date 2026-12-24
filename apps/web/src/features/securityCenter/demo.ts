@@ -61,7 +61,7 @@ export function demoBoard(q: Query): Board {
   const Page = Math.max(1, Math.min(q.page, Math.ceil((overview ? IPs.length : events.length) / q.pageSize)));
   const start = (Page - 1) * q.pageSize;
   return {
-    StopWarning: false, StoragePercent: 4, Queued: 0, Retrying: 0,
+    StopWarning: false, CollectionPaused: false, Late: 0, StoragePercent: 4, Queued: 0, Retrying: 0,
     Config: {
       Mode: 'observe', Days: 30, Allow: [],
       Sources: ['api', 'panel', 'npm'].map((kind, i) => ({
@@ -70,7 +70,7 @@ export function demoBoard(q: Query): Board {
         ExcludeScans: kind === 'api', ScanOnly: kind === 'npm', Paths: kind === 'npm' ? ['npm/*_access.log'] : [],
       })),
       Rules: ['auth', 'scan', 'model'].map((Kind, i) => ({
-        Kind, Enabled: i !== 2, Count: [5, 10, 30][i], Seconds: [300, 60, 300][i],
+        Kind, Enabled: i !== 2, Count: [10, 10, 30][i], Seconds: [300, 60, 300][i],
       })),
     },
     Now: now, Since, Step, Page, Regions, Health: {}, Bridge: true, Dropped: 0,

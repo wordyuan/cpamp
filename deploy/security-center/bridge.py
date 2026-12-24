@@ -1,10 +1,13 @@
 """只接受三个专属 Jail 的固定命令。配置、令牌和 Fail2ban socket 留在宿主机。"""
 import ipaddress
 import json
+import logging
 import os
 from pathlib import Path
 import re
+import socket
 import socketserver
+import struct
 import subprocess
 import threading
 import time
@@ -147,6 +150,24 @@ def dispatch(req):
     return {"OK": True}
 
 
+def audited_control(req, conn):
+    """从 Linux 内核读取调用进程身份，仅记录受限操作字段，不记录请求原文或异常详情。"""
+    pid, uid, gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    action = req["Action"]
+    jail = JAILS.get(req.get("Jail"), "invalid") if action == "ban" else "all-dedicated"
+    ip = "invalid"
+    result = "unconfirmed"
+    try:
+        ip = str(target(req.get("IP")))
+        reply = dispatch(req)
+        if reply["OK"]:
+            result = "confirmed"
+        return reply
+    finally:
+        logging.info("control pid=%d uid=%d gid=%d action=%s jail=%s ip=%s result=%s",
+                     pid, uid, gid, action, jail, ip, result)
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         """每个连接只解析一个有长度限制的 JSON 文档。"""
@@ -155,8 +176,12 @@ class Handler(socketserver.StreamRequestHandler):
             raw = self.rfile.readline(4097)
             if len(raw) > 4096 or not raw.endswith(b"\n"):
                 raise ValueError
+            req = json.loads(raw)
             with LOCK:
-                reply = dispatch(json.loads(raw))
+                if req.get("Action") in ("ban", "unban"):
+                    reply = audited_control(req, self.connection)
+                else:
+                    reply = dispatch(req)
         except Exception:
             reply = {"OK": False}
         self.wfile.write(json.dumps(reply).encode() + b"\n")
@@ -255,6 +280,7 @@ def sync_cf():
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     if not ALLOW:
         raise SystemExit("Set PROTECTED_NETWORKS to your administrator and proxy addresses")
     if len(set(JAILS.values())) != 3 or not all(re.fullmatch(r"cpamp-[a-z0-9-]+", v) for v in JAILS.values()):

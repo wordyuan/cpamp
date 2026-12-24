@@ -3,6 +3,7 @@ package securitycenter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,7 @@ func TestSecurityCenterCursorAndReplay(t *testing.T) {
 	s.socket = ""
 	c := defaults()
 	c.Mode = "observe"
+	c.Rules[0].Count = 5
 	c.Sources[0].Zone = "UTC"
 	c.Sources[0].Trusted = true
 	c.Sources[0].Binding = apiCheckpointKey(bound)
@@ -164,5 +166,198 @@ func TestSecurityCenterFiles(t *testing.T) {
 	v, err = s.Board(ctx, url.Values{"tab": {"events"}})
 	if err != nil || v.Total != 13 {
 		t.Fatal(v.Total, err)
+	}
+}
+
+// 不同分页到达的验证请求应合并，成功不能撤销其他来源或扫描规则的任务。
+func TestSecurityCenterLoginWindow(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	if c.Rules[0].Count != 10 {
+		t.Fatal("unsafe initial threshold")
+	}
+	c.Mode = "protect"
+	c.Sources = []Source{{Kind: "npm", Name: "panel-web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"panel.log"}},
+		{Kind: "npm", Name: "other", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"other.log"}}}
+	s.socket = "unused"
+	c.Rules[0].Count = 3
+	c.Rules[1].Count = 2
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	s.epoch = time.Now().Add(-time.Hour).UnixNano()
+	at := time.Now().Unix() - 20
+	const ip = "8.8.8.8"
+	event := func(path string, status int, offset int64) Event {
+		e, ok := classify(at+offset, ip, "GET", path, status)
+		if !ok {
+			t.Fatal(path)
+		}
+		e.Source = "panel-web"
+		e.Eligible = true
+		return e
+	}
+	record := func(events ...Event) {
+		t.Helper()
+		if err := s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(kind string) {
+		t.Helper()
+		var got string
+		if err := s.db.QueryRow("SELECT coalesce(max(kind),'') FROM pending_auto").Scan(&got); err != nil || got != kind {
+			t.Fatalf("pending %q want %q: %v", got, kind, err)
+		}
+	}
+	bad := event("/v0/management/config", 401, 0)
+	fallback := event("/usage-service/config", 401, 1)
+	poll := event("/v0/management/monitoring/analytics", 401, 1)
+	nested := event("/v0/management/config/nested", 401, 1)
+	success := event("/usage-service/config", 200, 3)
+	record(bad)
+	record(fallback, poll, poll, poll, nested, nested, nested)
+	record(fallback)
+	expect("")
+	var alertsOnly int
+	if err = s.db.QueryRow("SELECT count(*) FROM events WHERE kind='auth' AND risk=1 AND path='/v0/management/*'").Scan(&alertsOnly); err != nil || alertsOnly == 0 {
+		t.Fatal("missing non-login alert", alertsOnly, err)
+	}
+	record(event("/v0/management/config", 401, 2))
+	expect("auth")
+	other := success
+	other.Source = "other"
+	record(other, event("/v0/management/api-keys", 200, 2))
+	expect("auth")
+	record(success)
+	expect("")
+	var alerts, failures int
+	if err = s.db.QueryRow("SELECT sum(kind='auth'),sum(kind='access' AND path='/usage-service/config' AND risk=1) FROM events").Scan(&failures, &alerts); err != nil || alerts != 1 || failures != 10 {
+		t.Fatal(failures, alerts, err)
+	}
+	// 已取消的任务即使已出队也不能继续写入操作意图或调用桥接。
+	if _, err = s.control(ctx, Command{Action: "ban", Jail: "auto", IP: ip}, "panel-web", "auth", ""); err != nil {
+		t.Fatal(err)
+	}
+	record(bad, bad, bad)
+	expect("")
+	later := event("/v0/management/config", 401, 5)
+	record(later, later)
+	expect("")
+	record(later, event("/v0/management/config", 200, 6))
+	expect("")
+	scan := event("/.env", 404, 7)
+	again := event("/v0/management/config", 401, 7)
+	record(again, again, again)
+	expect("auth")
+	record(scan, scan)
+	record(event("/usage-service/config", 200, 8))
+	expect("scan")
+}
+
+// 容量不足时保留游标与历史，并允许修改保留天数及停用。
+func TestSecurityCenterStorageAndLateEvents(t *testing.T) {
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	s.socket = "unused"
+	c := defaults()
+	c.Mode = "protect"
+	c.Sources = []Source{{Kind: "npm", Name: "web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"web.log"}}}
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	s.epoch = time.Now().Add(-time.Hour).UnixNano()
+	e := Event{Source: "web", IP: "8.8.8.8", Kind: "auth", At: time.Now().Unix() - 200, Method: "GET", Path: "/usage-service/config", Status: 401, Eligible: true}
+	if err = s.record(ctx, s.cfg.Load(), []Event{e}, "key", "one", false); err != nil {
+		t.Fatal(err)
+	}
+	if s.late.Load() != 1 {
+		t.Fatal("lost stale event metric")
+	}
+	s.storagePercent.Store(95)
+	if err = s.record(ctx, s.cfg.Load(), []Event{e}, "key", "two", false); !errors.Is(err, errStoragePressure) {
+		t.Fatal(err)
+	}
+	if cur, _ := s.checkpoint(ctx, "key"); cur != "one" {
+		t.Fatal(cur)
+	}
+	c.Days = 7
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Board(ctx, url.Values{"tab": {"events"}})
+	if err != nil || !d.CollectionPaused || d.Total != 1 || d.Late != 1 {
+		t.Fatal(err, d)
+	}
+	if err = s.measureStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.record(ctx, s.cfg.Load(), []Event{e}, "key", "two", false); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Stop(ctx, "peer"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 单条超限时只提交响应内确认的游标，截断或无进展响应不能丢失后续日志。
+func TestSecurityCenterOversizedCursorRecovery(t *testing.T) {
+	ctx := context.Background()
+	huge := strings.Repeat("x", 2<<20)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("cursor") {
+		case "before":
+			json.NewEncoder(w).Encode(map[string]any{"lines": []string{huge}, "next-cursor": "after"})
+		case "after":
+			line := strings.Replace(sample, "2026-12-23 13:48:41", time.Now().UTC().Format("2006-01-02 15:04:05"), 1)
+			json.NewEncoder(w).Encode(map[string]any{"lines": []string{line}, "next-cursor": "done"})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"lines": []string{huge}, "next-cursor": "done"})
+		}
+	}))
+	defer server.Close()
+	s, err := Open(t.TempDir(), func(context.Context) (model.Setup, bool, error) {
+		return model.Setup{CPAUpstreamURL: server.URL, ManagementKey: "fixture"}, true, nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	c.Sources[0].Zone = "UTC"
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	src := c.Sources[0]
+	key := apiCheckpointKey(server.URL)
+	if _, err = s.db.Exec("INSERT INTO state VALUES(?,?)", key, "before"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.pollAPI(ctx, s.cfg.Load(), src, false)
+	if err != nil || page.Skipped != 1 || !page.More || page.Matched != 0 {
+		t.Fatal(page, err)
+	}
+	if cur, _ := s.checkpoint(ctx, key); cur != "after" {
+		t.Fatal(cur)
+	}
+	page, err = s.pollAPI(ctx, s.cfg.Load(), src, false)
+	if err != nil || page.Matched != 1 {
+		t.Fatal(page, err)
+	}
+	if _, err = s.pollAPI(ctx, s.cfg.Load(), src, false); !errors.Is(err, errOversized) {
+		t.Fatal(err)
+	}
+	if cur, _ := s.checkpoint(ctx, key); cur != "done" {
+		t.Fatal(cur)
 	}
 }

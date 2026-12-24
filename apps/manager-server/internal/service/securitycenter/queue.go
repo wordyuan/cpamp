@@ -33,7 +33,7 @@ func (s *Service) consumePanel(ctx context.Context) {
 		if err != nil {
 			s.dropped.Add(uint64(len(batch)))
 		}
-		s.report(cfg, batch[0].Source, len(batch), len(batch), err)
+		s.report(cfg, batch[0].Source, Health{Lines: len(batch), Matched: len(batch)}, err)
 	}
 }
 
@@ -56,7 +56,7 @@ func (s *Service) runBans(ctx context.Context) {
 			if !handled && err == nil {
 				break
 			}
-			s.report(cfg, "Fail2ban", 0, 0, err)
+			s.report(cfg, "Fail2ban", Health{}, err)
 			if !handled || ctx.Err() != nil {
 				break
 			}
@@ -91,8 +91,11 @@ func (s *Service) nextBan(ctx context.Context, c *Config) (bool, error) {
 			break
 		}
 	}
+	// 认证任务可能被登录成功取消，或在等待桥接时被同一 IP 的扫描任务替换。
+	// 只清理或重试本轮取出的任务，避免旧结果覆盖新的防护决定。
+	const taskFilter = " WHERE ip=? AND source=? AND kind=? AND expires=?"
 	if expires <= now || !trusted || !c.eligible(addr) {
-		if _, err = s.db.ExecContext(ctx, "DELETE FROM pending_auto WHERE ip=?", ip); err != nil {
+		if _, err = s.db.ExecContext(ctx, "DELETE FROM pending_auto"+taskFilter, ip, source, kind, expires); err != nil {
 			return false, err
 		}
 		return true, errors.New("expired or untrusted automatic ban")
@@ -107,9 +110,9 @@ func (s *Service) nextBan(ctx context.Context, c *Config) (bool, error) {
 	delays := [...]int64{5, 30, 90}
 	var dbErr error
 	if attempts >= len(delays) {
-		_, dbErr = s.db.ExecContext(ctx, "DELETE FROM pending_auto WHERE ip=?", ip)
+		_, dbErr = s.db.ExecContext(ctx, "DELETE FROM pending_auto"+taskFilter, ip, source, kind, expires)
 	} else {
-		_, dbErr = s.db.ExecContext(ctx, "UPDATE pending_auto SET attempts=attempts+1,due=? WHERE ip=?", time.Now().Unix()+delays[attempts], ip)
+		_, dbErr = s.db.ExecContext(ctx, "UPDATE pending_auto SET attempts=attempts+1,due=?"+taskFilter, time.Now().Unix()+delays[attempts], ip, source, kind, expires)
 	}
 	if dbErr != nil {
 		return false, dbErr

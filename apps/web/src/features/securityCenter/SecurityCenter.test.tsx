@@ -57,6 +57,38 @@ describe('SecurityCenter', () => {
       await act(async () => recheck().props.onClick());
       expect(protect().props.disabled).toBe(false);
       expect(checkStatus).toHaveBeenCalledTimes(3);
+      expect(JSON.stringify(view.toJSON())).toContain('服务正常');
+      expect(JSON.stringify(view.toJSON())).toContain('实际拦截效果需单独验证');
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows draft coverage without treating internal logs or scans-only sources as login protection', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Config.Mode = 'protect';
+    board.Config.Sources[2].Trusted = true;
+    board.Health.CPA = { At: 1, Lines: 1, Matched: 0, Error: '', Skipped: 3, More: true };
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('ready')} demo={false}
+          t={zh => zh} close={vi.fn()} save={vi.fn()} preview={vi.fn()} />);
+      });
+      const output = () => JSON.stringify(view.toJSON());
+      expect(output()).toContain('CPAMP 内部日志仅供审计');
+      expect(output()).toContain('累计跳过超长行 3');
+      expect(output()).toContain('满页，继续读取');
+      expect(output()).toContain('无可信来源');
+      expect(output().match(/可触发封禁/g)).toHaveLength(1);
+      const scans = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '仅探测事件')!;
+      await act(async () => scans.props.onChange(false));
+      expect(output()).not.toContain('可触发封禁');
+      const trust = view.root.findAllByType(ToggleSwitch).filter(v => v.props.label === '已验证真实来源 IP，允许自动封禁');
+      await act(async () => trust[1].props.onChange(true));
+      expect(output().match(/可触发封禁/g)).toHaveLength(2);
     } finally {
       await act(async () => view?.unmount());
       vi.unstubAllGlobals();

@@ -42,7 +42,7 @@ func defaults() Config {
 			{Name: "CPA", Kind: "api", Zone: "Asia/Shanghai", Enabled: true, Interval: 30, Paths: []string{}},
 			{Name: "CPAMP", Kind: "panel", Enabled: true, Interval: 5, Paths: []string{}},
 		},
-		Rules: []Rule{{"auth", true, 5, 300}, {"scan", true, 10, 60}, {"model", false, 30, 300}},
+		Rules: []Rule{{"auth", true, 10, 300}, {"scan", true, 10, 60}, {"model", false, 30, 300}},
 	}
 }
 

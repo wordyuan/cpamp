@@ -44,7 +44,7 @@ export function ManualBanDialog({ api, t, demo, onClose, onAuditWarning }: Props
   const status = {
     ready: t('待封禁', 'Ready'), duplicate: t('重复', 'Duplicate'), invalid: t('格式无效', 'Invalid IP'),
     protected: t('受保护', 'Protected'), active: t('已在此 Jail', 'Already banned'),
-    running: t('执行中', 'In progress'), success: t('封禁成功', 'Banned'),
+    running: t('执行中', 'In progress'), success: t('已加入 Jail', 'Added to jail'),
     unknown: t('未确认，请核对名单', 'Unconfirmed · check list'), skipped: t('未执行', 'Not sent'),
   };
 

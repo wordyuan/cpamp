@@ -2,6 +2,7 @@ package securitycenter
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -135,30 +136,24 @@ func (s *Service) control(ctx context.Context, cmd Command, source, reason, peer
 	if cmd.Action == "unban" {
 		cmd.Jail = ""
 	}
+	// 认证成功可能在任务出队后到达。写入操作意图时再次确认该任务仍在队列中。
+	query := `INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,reason)
+		SELECT ?,?,'pending',?,?,?,0,0,0,?,?`
+	path := reason
 	if cmd.Jail != "" {
-		reason += "/" + cmd.Jail
+		path += "/" + cmd.Jail
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,reason)
-		VALUES(?,?,'pending',?,?,?,0,0,0,?,?)`, time.Now().Unix(), source, cmd.IP, cmd.Action, reason, peer, cmd.Reason)
+	args := []any{time.Now().Unix(), source, cmd.IP, cmd.Action, path, peer, cmd.Reason}
+	if cmd.Jail == "auto" {
+		query += ` WHERE EXISTS(SELECT 1 FROM pending_auto WHERE ip=? AND source=? AND kind=?)`
+		args = append(args, cmd.IP, source, reason)
+	}
 	var id int64
-	if err == nil {
-		id, err = res.LastInsertId()
+	err = s.db.QueryRowContext(ctx, query+" RETURNING id", args...).Scan(&id)
+	if cmd.Jail == "auto" && errors.Is(err, sql.ErrNoRows) {
+		return Result{}, nil
 	}
 	if err != nil {
-		if cmd.Action == "lookup" {
-			if len(cmd.IPs) > 50 {
-				return Result{}, errors.New("too many addresses")
-			}
-			ips := make([]string, 0, len(cmd.IPs))
-			for _, raw := range cmd.IPs {
-				addr, err := netip.ParseAddr(raw)
-				if err != nil || addr.Zone() != "" {
-					return Result{}, errors.New("invalid IP")
-				}
-				ips = append(ips, addr.Unmap().String())
-			}
-			return s.bridge(ctx, Command{Action: "lookup", IPs: ips})
-		}
 		if cmd.Action != "unban" || ctx.Err() != nil {
 			return Result{}, err
 		}

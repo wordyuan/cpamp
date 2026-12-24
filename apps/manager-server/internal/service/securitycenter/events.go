@@ -116,6 +116,11 @@ func classify(at int64, rawIP, method, raw string, status int) (Event, bool) {
 		} else {
 			return Event{}, false
 		}
+		// 子路径不能归并为登录验证入口，防止普通接口的响应改变认证窗口。
+		if resource == "config" && p != prefix+"config" {
+			e.Path = prefix + "*"
+			return e, true
+		}
 		switch resource {
 		case "api-keys", "auth-files", "config", "config.yaml", "routing", "logs", "request-error-logs", "management-key", "quota-exceeded", "cpa-connection", "security-center", "model-prices", "usage", "auth", "credentials", "api-key-aliases", "providers", "account-processing-policy":
 			e.Path = prefix + resource

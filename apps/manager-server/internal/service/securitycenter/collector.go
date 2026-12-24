@@ -40,6 +40,8 @@ var errOversized = errors.New("oversized CPA log entry")
 
 type pageStats struct {
 	Lines, Matched int
+	Skipped        int
+	Lag            int64
 	More           bool
 	Binding        string
 }
@@ -79,7 +81,7 @@ func (s *Service) pollAPI(ctx context.Context, c *Config, src Source, preview bo
 		params.Set("cursor", cursor)
 	}
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	// 大页从同一游标缩小重试。单条也超限时保留进度，禁止跳过未解析的数据。
+	// 大页缩小重试。单条响应允许有界扩读，只在确认单条超长且游标合法时跳过。
 	for _, limit := range []int{500, 100, 20, 1} {
 		params.Set("limit", strconv.Itoa(limit))
 		req, err := http.NewRequestWithContext(ctx, "GET", base+"/v0/management/logs?"+params.Encode(), nil)
@@ -98,12 +100,16 @@ func (s *Service) pollAPI(ctx context.Context, c *Config, src Source, preview bo
 			}
 			return stats, errors.New("log request failed")
 		}
-		data, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
+		maxBytes := int64(2 << 20)
+		if limit == 1 {
+			maxBytes = 8 << 20
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 		resp.Body.Close()
 		if err != nil {
 			return stats, err
 		}
-		if len(data) > 2<<20 {
+		if int64(len(data)) > maxBytes {
 			continue
 		}
 		var page struct {
@@ -111,17 +117,35 @@ func (s *Service) pollAPI(ctx context.Context, c *Config, src Source, preview bo
 			Next  string   `json:"next-cursor"`
 			Reset bool     `json:"cursor-reset"`
 		}
-		if json.Unmarshal(data, &page) != nil || page.Next == "" || len(page.Next) > 8192 || len(page.Lines) > limit {
+		invalid := json.Unmarshal(data, &page) != nil || page.Next == "" || len(page.Next) > 8192 || len(page.Lines) > limit
+		if len(data) > 2<<20 && (invalid || len(page.Lines) != 1 || len(page.Lines[0]) <= 32768 || page.Next == cursor) {
+			return stats, errOversized
+		}
+		if invalid || (len(page.Lines) > 0 && page.Next == cursor && !page.Reset) {
 			return stats, errors.New("invalid cursor page")
 		}
+		stats.Lines, stats.Binding = len(page.Lines), key
+		stats.More = stats.Lines == limit && cursor != page.Next
+		for _, line := range page.Lines {
+			if len(line) > 32768 {
+				stats.Skipped++
+			}
+		}
 		events := src.parse(page.Lines)
+		if len(events) > 0 {
+			stats.Lag = max(0, time.Now().Unix()-events[len(events)-1].At)
+		}
 		if !preview && (cursor != page.Next || page.Reset) {
 			if page.Reset || (cursor == "" && !src.History) {
 				events = nil
 			}
 			err = s.record(ctx, c, events, key, page.Next, cursor == "" || page.Reset)
 		}
-		return pageStats{Lines: len(page.Lines), Matched: len(events), More: len(page.Lines) == limit && cursor != page.Next, Binding: key}, err
+		stats.Matched = len(events)
+		if err != nil {
+			stats.Skipped = 0
+		}
+		return stats, err
 	}
 	return stats, errOversized
 }
@@ -337,7 +361,7 @@ func (s *Service) pollFiles(ctx context.Context, c *Config, src Source, next map
 			}
 		}
 	}
-	s.report(c, src.Name, n, m, err)
+	s.report(c, src.Name, Health{Lines: n, Matched: m}, err)
 }
 
 // Preview 不更新进度或执行规则，只返回匹配文件和计数。

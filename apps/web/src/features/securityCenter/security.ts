@@ -50,9 +50,11 @@ export type SecurityEvent = {
 
 export type Board = {
   Config: Config;
-  Health: Record<string, { At: number; Lines: number; Matched: number; Error: string }>;
+  Health: Record<string, { At: number; Lines: number; Matched: number; Error: string; More?: boolean; Lag?: number; Skipped?: number }>;
   Bridge: boolean;
   Dropped: number;
+  Late: number;
+  CollectionPaused: boolean;
   StopWarning: boolean;
   StoragePercent: number;
   Queued: number;

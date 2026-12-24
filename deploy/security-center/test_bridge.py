@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bridge
 
@@ -34,6 +34,25 @@ class TestSecurityCenter(unittest.TestCase):
         for invalid in ({"Action": "list", "PageSize": 1000}, {"Action": "lookup", "IPs": ["::1"] * 51}):
             with self.assertRaises(ValueError):
                 bridge.dispatch(invalid)
+
+    @patch.object(bridge.socket, "SO_PEERCRED", 17, create=True)
+    @patch.object(bridge, "dispatch")
+    def test_control_audit(self, dispatch):
+        conn = Mock()
+        conn.getsockopt.return_value = bridge.struct.pack("3i", 123, 456, 789)
+        req = {"Action": "ban", "Jail": "manual", "IP": "::ffff:8.8.8.8", "Reason": "private"}
+        dispatch.side_effect = [{"OK": True}, RuntimeError("private")]
+        with self.assertLogs(level="INFO") as logs:
+            self.assertTrue(bridge.audited_control(req, conn)["OK"])
+            with self.assertRaises(RuntimeError):
+                bridge.audited_control(dict(req, Action="unban"), conn)
+            with self.assertRaises(ValueError):
+                bridge.audited_control(dict(req, IP="private"), conn)
+        self.assertIn("pid=123 uid=456 gid=789 action=ban", logs.output[0])
+        self.assertIn("ip=8.8.8.8 result=confirmed", logs.output[0])
+        self.assertIn("action=unban jail=all-dedicated ip=8.8.8.8 result=unconfirmed", logs.output[1])
+        self.assertIn("ip=invalid", logs.output[2])
+        self.assertNotIn("private", str(logs.output))
 
     def test_refuse_unsafe(self):
         with patch.object(bridge, "run") as run:

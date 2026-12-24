@@ -26,6 +26,9 @@ type pending struct {
 type Health struct {
 	At             int64
 	Lines, Matched int
+	Skipped        int
+	Lag            int64
+	More           bool
 	Error          string
 }
 
@@ -34,6 +37,7 @@ type Service struct {
 	cfg            atomic.Pointer[Config]
 	inbox          chan pending
 	dropped        atomic.Uint64
+	late           atomic.Uint64
 	wake           chan struct{}
 	guard          sync.Mutex
 	actions        sync.Mutex
@@ -49,6 +53,11 @@ type Service struct {
 	regions        *ipregion.Manager
 	epoch          int64
 }
+
+// 达到软上限时为设置、封禁与解禁审计预留空间，保留期内不主动删除事件。
+const storagePausePercent = 95
+
+var errStoragePressure = errors.New("security storage collection paused")
 
 const schema = `
 PRAGMA journal_mode=WAL;
@@ -161,7 +170,7 @@ func (s *Service) halt() {
 	s.cfg.Store(&c)
 	s.stopWarning.Store(true)
 	if err := os.WriteFile(s.stopFile, []byte("off\n"), 0600); err != nil {
-		s.report(&c, "Storage", 0, 0, err)
+		s.report(&c, "Storage", Health{}, err)
 	}
 }
 
@@ -270,13 +279,16 @@ func (s *Service) Run(ctx context.Context) {
 				err = s.measureStorage(ctx)
 			}
 			if err != nil {
-				s.report(cfg, "Storage", 0, 0, err)
+				s.report(cfg, "Storage", Health{}, err)
 			} else {
-				s.report(cfg, "Storage", 0, 0, nil)
+				s.report(cfg, "Storage", Health{}, nil)
 				if n, _ := res.RowsAffected(); n == 2000 {
 					cleanup = time.Now()
 				}
 			}
+		}
+		if s.storagePercent.Load() >= storagePausePercent {
+			continue
 		}
 		seen := map[string]bool{}
 		for _, src := range cfg.Sources {
@@ -288,10 +300,9 @@ func (s *Service) Run(ctx context.Context) {
 					continue
 				}
 				page, err := s.pollAPI(ctx, cfg, src, false)
-				lines, matched := page.Lines, page.Matched
-				s.report(cfg, src.Name, lines, matched, err)
+				s.report(cfg, src.Name, Health{Lines: page.Lines, Matched: page.Matched, Skipped: page.Skipped, Lag: page.Lag, More: page.More}, err)
 				// 避免失效密钥连续重试触发 CPA 自身的管理端封禁。
-				if errors.Is(err, errRejected) || errors.Is(err, errBindingChanged) || errors.Is(err, errOversized) {
+				if errors.Is(err, errRejected) || errors.Is(err, errBindingChanged) {
 					paused = cfg
 					continue
 				}
@@ -299,7 +310,8 @@ func (s *Service) Run(ctx context.Context) {
 				if err != nil {
 					delay = max(60, delay)
 				} else if page.More {
-					delay = min(5, delay)
+					// 有积压时每个时钟周期最多读取一页，避免连续请求挤占其他来源。
+					delay = 0
 				}
 				next[src.Name] = time.Now().Add(time.Duration(delay) * time.Second)
 			} else {
@@ -309,9 +321,9 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// 只公开固定错误类别，避免返回原始日志或带认证参数的地址。
-func (s *Service) report(c *Config, name string, lines, matched int, err error) {
-	h := Health{At: time.Now().Unix(), Lines: lines, Matched: matched}
+// 只公开固定错误类别。超长行按当前配置累计，延迟和满页标记反映最近一次读取。
+func (s *Service) report(c *Config, name string, h Health, err error) {
+	h.At = time.Now().Unix()
 	if err != nil {
 		h.Error = "read_failed"
 		if errors.Is(err, errRejected) {
@@ -325,24 +337,61 @@ func (s *Service) report(c *Config, name string, lines, matched int, err error) 
 	s.healthMu.Lock()
 	defer s.healthMu.Unlock()
 	if c == s.cfg.Load() {
+		h.Skipped += s.health[name].Skipped
 		s.health[name] = h
 	}
 }
 
 const insertEvent = "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer) VALUES(?,?,?,?,?,?,?,?,?,?)"
 
-// 同一事务提交本批事件和游标。仅允许启用后新到的、已确认来源的事件参与封禁。
+// 认证封禁只统计登录流程的配置读取。其他管理 401 独立判断频率，只告警。
+const (
+	loginPath    = "/v0/management/config"
+	loginV8Path  = "/v8/management/config"
+	fallbackPath = "/usage-service/config"
+	loginSQL     = `method='GET' AND path IN ('` + loginPath + `','` + loginV8Path + `','` + fallbackPath + `')`
+)
+
+// 备用验证可能落在下一批日志中。只合并紧邻主验证的首次备用请求，保留每一条原始事件。
+func loginAttempt(ctx context.Context, tx *sql.Tx, e Event, epoch int64) (bool, error) {
+	var stale bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='access'
+		AND live=? AND at>? AND status=200 AND `+loginSQL+`)`, e.Source, e.IP, epoch, e.At).Scan(&stale)
+	if err != nil || stale || e.Path != fallbackPath {
+		return !stale, err
+	}
+	var paired bool
+	err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT live=? AND path=? FROM events
+		WHERE ip=? AND source=? AND kind='auth' AND method='GET' AND at BETWEEN ? AND ?
+		AND path IN (?,?) ORDER BY at DESC,id DESC LIMIT 1),0)`,
+		epoch, loginPath, e.IP, e.Source, e.At-2, e.At, loginPath, fallbackPath).Scan(&paired)
+	return !paired, err
+}
+
+// 同一事务提交本批事件、认证窗口和游标。仅允许启用后新到的、已确认来源的事件参与封禁。
 func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cursor string, replay bool) error {
 	s.guard.Lock()
 	defer s.guard.Unlock()
 	if s.cfg.Load() != c || c.Mode == "off" {
 		return nil
 	}
+	if len(events) > 0 {
+		// 在每批写入前检查软上限，暂停后由定期清理任务重新测量。
+		if s.storagePercent.Load() < storagePausePercent {
+			if err := s.measureStorage(ctx); err != nil {
+				return err
+			}
+		}
+		if s.storagePercent.Load() >= storagePausePercent {
+			return errStoragePressure
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	var late uint64
 	now := time.Now().Unix()
 	targets := map[string]Event{}
 	released := map[string]int64{}
@@ -368,15 +417,42 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 		src := sources[e.Source]
 		if !replay && e.At > s.epoch/1e9 && e.At >= now-int64(max(90, src.Interval+30)) && e.At <= now {
 			live = s.epoch
+		} else if !replay && e.At > s.epoch/1e9 && e.At <= now && src.Trusted && e.Eligible && c.Mode == "protect" {
+			late++
 		}
 		if (e.Kind == "access" || e.Kind == "change") && e.Eligible {
-			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='auth' AND at BETWEEN ? AND ? LIMIT 1 OFFSET 2)", e.Source, e.IP, e.At-300, e.At).Scan(&e.Risk)
+			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='auth' AND live=? AND at BETWEEN ? AND ? LIMIT 1 OFFSET 2)", e.Source, e.IP, live, e.At-300, e.At).Scan(&e.Risk)
 			if err != nil {
 				return err
 			}
 		}
+		// 先计算失败后成功的风险，再撤销同来源尚未执行的认证封禁。扫描和模型规则独立。
+		login := e.Method == "GET" && (e.Path == loginPath || e.Path == loginV8Path || e.Path == fallbackPath)
+		if live != 0 && e.Kind == "access" && e.Status == 200 && login {
+			if _, err = tx.ExecContext(ctx, `UPDATE events SET live=0 WHERE source=? AND ip=? AND kind='auth' AND live=? AND at<=?`, e.Source, e.IP, live, e.At); err != nil {
+				return err
+			}
+			if pending := targets[e.IP]; pending.Kind == "auth" && pending.Source == e.Source && pending.At <= e.At {
+				delete(targets, e.IP)
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM pending_auto WHERE ip=? AND source=? AND kind='auth'
+				AND NOT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='auth' AND live=? AND risk=1 AND at>? AND `+loginSQL+`)`,
+				e.IP, e.Source, e.Source, e.IP, live, e.At); err != nil {
+				return err
+			}
+		}
+		countAttempt := true
+		if e.Kind == "auth" && login && live != 0 {
+			countAttempt, err = loginAttempt(ctx, tx, e, live)
+			if err != nil {
+				return err
+			}
+			if !countAttempt {
+				live = 0
+			}
+		}
 		for _, r := range c.Rules {
-			if !r.Enabled || r.Kind != e.Kind {
+			if !r.Enabled || r.Kind != e.Kind || !countAttempt {
 				continue
 			}
 			// 长间隔轮询可能在解禁后才收到旧日志，不能让它们计入新的封禁窗口。
@@ -394,16 +470,23 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 			}
 			// 同一批复用阈值查询，找到所需数量的记录即停止扫描。
 			if threshold == nil {
-				threshold, err = tx.PrepareContext(ctx, "SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind=? AND live=? AND at BETWEEN ? AND ? LIMIT 1 OFFSET ?)")
+				threshold, err = tx.PrepareContext(ctx, `SELECT EXISTS(SELECT 1 FROM events
+					WHERE source=? AND ip=? AND kind=? AND live=? AND at BETWEEN ? AND ?
+					AND (kind!='auth' OR (`+loginSQL+`)=?) LIMIT 1 OFFSET ?)`)
 				if err != nil {
 					return err
 				}
 			}
-			if err = threshold.QueryRowContext(ctx, e.Source, e.IP, e.Kind, live, e.At-int64(r.Seconds), e.At, r.Count-2).Scan(&e.Risk); err != nil {
+			if err = threshold.QueryRowContext(ctx, e.Source, e.IP, e.Kind, live, e.At-int64(r.Seconds), e.At, login, r.Count-2).Scan(&e.Risk); err != nil {
 				return err
 			}
+			if !e.Risk || live == 0 || !e.Eligible || c.Mode != "protect" || !src.Trusted || src.Kind == "panel" || (e.Kind == "auth" && !login) {
+				continue
+			}
 			ip, _ := netip.ParseAddr(e.IP)
-			if e.Risk && live != 0 && e.Eligible && c.Mode == "protect" && c.eligible(ip) && src.Trusted && src.Kind != "panel" {
+			// 同一地址同时触发多类规则时，优先保留不会被登录成功撤销的任务。
+			previous := targets[e.IP]
+			if c.eligible(ip) && (e.Kind != "auth" || previous.Kind == "" || (previous.Kind == "auth" && e.At >= previous.At)) {
 				targets[e.IP] = e
 			}
 		}
@@ -418,13 +501,19 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 	}
 	// 任务与游标同事务落库。执行次数按轮限制，不截断同一批中的其他地址。
 	for ip, e := range targets {
-		if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO pending_auto(ip,source,kind,expires,due)
-			SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM events WHERE ip=? AND kind IN ('ban','unban') AND at>=?)`,
+		if _, err = tx.ExecContext(ctx, `INSERT INTO pending_auto(ip,source,kind,expires,due)
+			SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM events WHERE ip=? AND kind IN ('ban','unban') AND at>=?)
+			ON CONFLICT(ip) DO UPDATE SET source=excluded.source,kind=excluded.kind,expires=excluded.expires,due=excluded.due,attempts=0
+			WHERE pending_auto.kind='auth' AND excluded.kind!='auth'`,
 			ip, e.Source, e.Kind, now+300, now, ip, now-60); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.late.Add(late)
+	return nil
 }
 
 // 统计在用页，不把已释放可复用的空间算入容量告警。

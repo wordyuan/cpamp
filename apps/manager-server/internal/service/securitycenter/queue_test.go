@@ -73,8 +73,8 @@ func TestSecurityCenterQueueRecovery(t *testing.T) {
 		s.epoch = time.Now().Add(-time.Hour).UnixNano()
 		var events []Event
 		for i := start; i < start+count; i++ {
-			for range 5 {
-				events = append(events, Event{IP: fmt.Sprintf("8.8.8.%d", i), Source: "Proxy", Kind: "auth", Eligible: true, At: time.Now().Unix() - age})
+			for range c.Rules[0].Count {
+				events = append(events, Event{IP: fmt.Sprintf("8.8.8.%d", i), Source: "Proxy", Kind: "auth", Status: 401, Method: "GET", Path: "/v0/management/config", Eligible: true, At: time.Now().Unix() - age})
 			}
 		}
 		check(s.record(ctx, s.cfg.Load(), events, "cursor-test", "done", replay))
