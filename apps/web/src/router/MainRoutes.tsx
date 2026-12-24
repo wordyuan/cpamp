@@ -21,6 +21,7 @@ import { AiProvidersVertexEditPage } from '@/pages/AiProvidersVertexEditPage';
 import { OAuthPage } from '@/pages/OAuthPage';
 import { UsageAnalyticsPage } from '@/pages/UsageAnalyticsPage';
 import { UsageMaintenancePage } from '@/pages/UsageMaintenancePage';
+import { SecurityCenterPage } from '@/features/securityCenter/SecurityCenterPage';
 import { MonitoringCenterPage } from '@/pages/MonitoringCenterPage';
 import { AccountActionCandidatesPage } from '@/pages/AccountActionCandidatesPage';
 import { ModelPricesPage } from '@/pages/ModelPricesPage';
@@ -83,7 +84,7 @@ function FeatureGate({
   return children;
 }
 
-function UsageMaintenanceGate({ children }: { children: ReactElement }) {
+function EmbeddedManagerGate({ children }: { children: ReactElement }) {
   const availability = usePanelFeatureAvailability();
 
   if (availability.checking) {
@@ -200,11 +201,19 @@ const mainRoutes: RouteObject[] = [
     ),
   },
   {
+    path: '/security-center',
+    element: (
+      <EmbeddedManagerGate>
+        <SecurityCenterPage />
+      </EmbeddedManagerGate>
+    ),
+  },
+  {
     path: '/usage-maintenance',
     element: (
-      <UsageMaintenanceGate>
+      <EmbeddedManagerGate>
         <UsageMaintenancePage />
-      </UsageMaintenanceGate>
+      </EmbeddedManagerGate>
     ),
   },
   {

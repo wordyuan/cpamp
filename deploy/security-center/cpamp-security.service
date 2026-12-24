@@ -1,0 +1,22 @@
+[Unit]
+Description=CPAMP restricted Fail2ban bridge
+After=fail2ban.service
+Wants=fail2ban.service
+
+[Service]
+Type=simple
+User=root
+Group=cpamp-security
+StateDirectory=cpamp-security
+StateDirectoryMode=0750
+EnvironmentFile=/etc/cpamp-security.env
+ExecStart=/usr/bin/python3 -I -B /opt/cpamp-security/bridge.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

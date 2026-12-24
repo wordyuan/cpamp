@@ -1,0 +1,27 @@
+# 仅接收桥接服务的手动指令，不匹配访问日志。额外的 Docker 转发链见部署文档。
+[cpamp-security]
+enabled = true
+filter = cpamp-control
+backend = polling
+logpath = /var/log/cpamp-control.log
+bantime = 1h
+bantime.increment = false
+action = iptables[name=cpamp-security, type=allports, protocol=all, chain=INPUT]
+
+[cpamp-manual]
+enabled = true
+filter = cpamp-control
+backend = polling
+logpath = /var/log/cpamp-control.log
+bantime = 24h
+bantime.increment = false
+action = iptables[name=cpamp-manual, type=allports, protocol=all, chain=INPUT]
+
+[cpamp-permanent]
+enabled = true
+filter = cpamp-control
+backend = polling
+logpath = /var/log/cpamp-control.log
+bantime = -1
+bantime.increment = false
+action = iptables[name=cpamp-permanent, type=allports, protocol=all, chain=INPUT]

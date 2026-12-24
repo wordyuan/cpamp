@@ -32,6 +32,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/security"
 	bootstrapservice "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/bootstrap"
 	collectorservice "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/collector"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/worker"
 )
@@ -195,6 +196,13 @@ func runServer() {
 	regions := ipregion.NewManager(strings.TrimSpace(os.Getenv("CPAMP_IP2REGION_DIR")), cfg.DataDir)
 	defer regions.Close()
 	serverApp.AppContext().MonitoringService.IPRegions = regions
+	// 安全库与用量库独立；安全中心不可用时保留原有服务。
+	center, centerErr := securitycenter.Open(cfg.DataDir, serverApp.AppContext().ManagerConfigService.ResolveSetup, regions)
+	if centerErr != nil {
+		log.Printf("[security-center] initialization failed: %v", centerErr)
+	} else {
+		serverApp.AppContext().SecurityCenter = center
+	}
 	serverApp.AppContext().DatabaseMaintenance = walMaintenance
 	recoveryCtx, cancelRecovery := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := serverApp.AppContext().CodexInspectionService.Recover(recoveryCtx); err != nil {
@@ -279,6 +287,18 @@ func runServer() {
 	serverResult := make(chan error, 1)
 	go serveHTTPServer(server, listener, stop, serverResult)
 	go serverApp.AppContext().UpdateCheckService.Run(ctx)
+	if center != nil {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			center.Run(ctx)
+		}()
+		defer func() {
+			stop()
+			<-done
+			_ = center.Close()
+		}()
+	}
 	if err := serverApp.AppContext().UsageService.StartImportSessionCleanup(ctx); err != nil {
 		log.Printf("[startup] start usage import session cleanup: %v", err)
 	}

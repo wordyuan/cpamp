@@ -1,0 +1,258 @@
+import type { ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
+import { Select } from '@/components/ui/Select';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { SecurityCenterPage } from './SecurityCenterPage';
+import { demoBoard } from './demo';
+import { ManualBanDialog } from './ManualBanDialog';
+import { Settings } from './Settings';
+import { empty } from './security';
+
+vi.mock('@/components/ui/Modal', () => ({
+  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <>{children}{footer}</>,
+}));
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('@/services/api/usageService', () => ({ normalizeUsageServiceBase: () => '/demo' }));
+vi.mock('@/stores', () => ({ useAuthStore: () => 'demo' }));
+vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
+  usePanelFeatureAvailability: () => ({ managerServiceBase: '/demo' }),
+}));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' } }) }));
+vi.mock('@/features/demo/demoMode', () => ({ isDemoMode: () => true }));
+
+describe('SecurityCenter', () => {
+  it('filters before paging and separates security events from ban history', () => {
+    const q = { ...empty, tab: 'events' as const, days: 30, page: 1, pageSize: 10 };
+    const page = demoBoard(q);
+    expect(page.Events).toHaveLength(10);
+    expect(page.Events?.some(v => v.Kind === 'ban')).toBe(false);
+    const ip = '192.0.2.15';
+    expect(demoBoard({ ...q, ip, page: 2 }).Events?.every(v => v.IP === ip)).toBe(true);
+    expect(demoBoard({ ...q, tab: 'bans' }).Events?.every(v => v.Kind === 'ban')).toBe(true);
+    expect(demoBoard({ ...q, ip: '127.0.0.1' }).Total).toBe(0);
+  });
+
+  it('checks Fail2ban independently of the collection mode and recovers on recheck', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Config.Mode = 'off';
+    const checkStatus = vi.fn().mockResolvedValueOnce('client_missing')
+      .mockResolvedValueOnce('bridge_unavailable').mockResolvedValueOnce('ready');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={checkStatus} demo={false} t={zh => zh}
+          close={vi.fn()} save={vi.fn()} preview={vi.fn()} />);
+      });
+      const protect = () => view.root.findByProps({ id: 'security-mode-protect', role: 'tab' });
+      const recheck = () => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes('重新检测')))!;
+      expect(protect().props.disabled).toBe(true);
+      expect(JSON.stringify(view.toJSON())).toContain('未找到 Fail2ban 客户端');
+      await act(async () => recheck().props.onClick());
+      expect(JSON.stringify(view.toJSON())).toContain('桥接不可用');
+      expect(protect().props.disabled).toBe(true);
+      await act(async () => recheck().props.onClick());
+      expect(protect().props.disabled).toBe(false);
+      expect(checkStatus).toHaveBeenCalledTimes(3);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('pages suspicious IPs and keeps active bans independent from their history', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const rows = (table: number) => view.root.findAllByType('tbody')[table].findAllByType('tr');
+      const next = (table: number) => view.root.findAllByType('button').filter(b =>
+        b.findAllByType('span').some(v => v.children.includes('下一页')))[table];
+      expect(rows(0)).toHaveLength(10);
+      const first = rows(0)[0].findByType('button').children;
+      await act(async () => next(0).props.onClick());
+      expect(rows(0)[0].findByType('button').children).not.toEqual(first);
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-bans' }).props.onClick());
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-days-30' }).props.onClick());
+      const sizes = () => view.root.findAllByType(Select).filter(v => v.props.ariaLabel === '每页条数');
+      await act(async () => sizes()[0].props.onChange('20'));
+      expect(rows(0)).toHaveLength(20);
+      expect(rows(1)).toHaveLength(10);
+      await act(async () => next(0).props.onClick());
+      expect(rows(0)).toHaveLength(3);
+      const last = rows(0)[0].findAllByType('td')[0].children;
+      await act(async () => next(1).props.onClick());
+      expect(rows(0)[0].findAllByType('td')[0].children).toEqual(last);
+      expect(rows(0)).toHaveLength(3);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not carry trust across a CPA change or edited file paths', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Bridge = false;
+    board.Config.Sources[0].Trusted = true;
+    board.Config.Sources[2].Trusted = true;
+    board.Health.CPA = { Error: 'binding_changed', At: 1, Lines: 0, Matched: 0 };
+    const save = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} />);
+      });
+      expect(view.root.findByProps({ role: 'tab', id: 'security-mode-protect' }).props.disabled).toBe(true);
+      await act(async () => view.root.findByProps({ 'aria-label': '日志相对路径' })
+        .props.onChange({ target: { value: 'proxy/a.log\nproxy/b.log' } }));
+      expect(save).not.toHaveBeenCalled();
+      const button = view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes('保存设置'))
+      )!;
+      await act(async () => button.props.onClick());
+      const draft = save.mock.calls[0][0];
+      expect(draft.Sources[0].Trusted).toBe(false);
+      expect(draft.Sources[2].Trusted).toBe(false);
+      expect(draft.Sources[2].Paths).toEqual(['proxy/a.log', 'proxy/b.log']);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('requires a current CPA preview and clears trust after disabling a source', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    const preview = vi.fn().mockResolvedValue({ Binding: 'verified', Lines: 1, Matched: 1 });
+    const save = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={preview} />);
+      });
+      const checkbox = (text: string) => view.root.findAllByType(ToggleSwitch)
+        .find(toggle => toggle.props.label === text)!.findByType('input');
+      const trust = () => checkbox('已验证真实来源 IP，允许自动封禁');
+      const button = (name: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(name)))!;
+      expect(trust().props.disabled).toBe(true);
+      await act(async () => button('试读').props.onClick());
+      expect(trust().props.disabled).toBe(false);
+      await act(async () => trust().props.onChange({ target: { checked: true } }));
+      await act(async () => button('保存设置').props.onClick());
+      expect(save.mock.calls[0][0].Sources[0]).toMatchObject({ Trusted: true, Binding: 'verified' });
+      for (const checked of [false, true]) {
+        await act(async () => checkbox('启用').props.onChange({ target: { checked } }));
+      }
+      expect(trust().props.checked).toBe(false);
+      expect(trust().props.disabled).toBe(true);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('switches time windows and applies or resets the event filters as a group', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const tab = (id: string) => view.root.findByProps({ role: 'tab', id });
+      await act(async () => tab('security-tab-events').props.onClick());
+      await act(async () => tab('security-days-30').props.onClick());
+      expect(tab('security-tab-events').props['aria-selected']).toBe(true);
+      expect(tab('security-days-30').props['aria-selected']).toBe(true);
+      const tableRows = () => view.root.findByType('tbody').findAllByType('tr');
+      expect(tableRows()).toHaveLength(10);
+      const ip = () => view.root.findAllByType('input').find(input => input.props['aria-label'] === '客户端 IP')!;
+      await act(async () => ip().props.onChange({ target: { value: '127.0.0.1' } }));
+      await act(async () => view.root.findByType('form').findByType(Select).props.onChange('auth'));
+      expect(tableRows()).toHaveLength(10);
+      await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+      expect(tableRows()).toHaveLength(0);
+      const reset = view.root.findByType('form').findAllByType('button')
+        .find(b => b.findAllByType('span').some(v => v.children.includes('重置')))!;
+      await act(async () => reset.props.onClick());
+      expect(ip().props.value).toBe('');
+      expect(view.root.findByType('form').findByType(Select).props.value).toBe('');
+      expect(tableRows()).toHaveLength(10);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([false, true])('reviews IPs before sending and handles audit warning %s', async warning => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const previewBans = vi.fn().mockResolvedValue([
+      { IP: '8.8.8.8', Status: 'ready' },
+      { IP: '8.8.8.8', Status: 'duplicate' },
+      { IP: '127.0.0.1', Status: 'protected' },
+      { IP: 'invalid', Status: 'invalid' },
+      { IP: '8.8.4.4', Status: 'active' },
+      { IP: '9.9.9.9', Status: 'ready' },
+    ]);
+    const ban = vi.fn();
+    if (warning) ban.mockResolvedValueOnce({ OK: true, AuditWarning: true });
+    else ban.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ OK: true });
+    const alert = vi.fn();
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<ManualBanDialog api={{ previewBans, ban }} t={zh => zh} onClose={vi.fn()}
+          onAuditWarning={alert} demo={false} />);
+      });
+      const enter = (value: string) => view.root.findByType('textarea').props.onChange({ target: { value } });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      await act(async () => enter('8.8.8.8'));
+      expect(button('检查 IP').props.disabled).toBe(true);
+      await act(async () => view.root.findByType('input').props.onChange({ target: { value: ' 重复探测 ' } }));
+      await act(async () => enter('8.8.8.8 '.repeat(51)));
+      expect(button('检查 IP').props.disabled).toBe(true);
+      await act(async () => enter('8.8.8.8，::ffff:8.8.8.8\n127.0.0.1 invalid,8.8.4.4;9.9.9.9'));
+      await act(async () => button('检查 IP').props.onClick());
+      expect(previewBans.mock.calls[0][0]).toHaveLength(6);
+      expect(previewBans.mock.calls[0][1]).toBe('manual');
+      expect(ban).not.toHaveBeenCalled();
+      await act(async () => button('确认封禁').props.onClick());
+      expect(ban.mock.calls.map(call => call[0])).toEqual(warning ? ['8.8.8.8'] : ['8.8.8.8', '9.9.9.9']);
+      expect(ban.mock.calls[0].slice(1, 3)).toEqual(['manual', '重复探测']);
+      expect(alert).toHaveBeenCalledTimes(warning ? 1 : 0);
+      expect(view.root.findAllByProps({ 'data-status': warning ? 'skipped' : 'unknown' })).toHaveLength(1);
+      expect(view.root.findAllByProps({ 'data-status': 'success' })).toHaveLength(1);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps demo ban and settings controls read-only without contacting a live service', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label))
+      )!;
+      await act(async () => button('IP 封禁管理').props.onClick());
+      expect(button('解禁').props.disabled).toBe(true);
+      await act(async () => button('添加封禁').props.onClick());
+      expect(button('检查 IP').props.disabled).toBe(true);
+      await act(async () => button('取消').props.onClick());
+      await act(async () => button('安全设置').props.onClick());
+      expect(button('保存设置').props.disabled).toBe(true);
+      for (const request of [axios.get, axios.put, axios.post]) expect(request).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+});

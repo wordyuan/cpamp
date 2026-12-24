@@ -16,6 +16,7 @@ import { DatabaseMaintenanceProvider } from '@/components/common/DatabaseMainten
 import { MainRoutes } from '@/router/MainRoutes';
 import {
   IconGithub,
+  IconShieldCheck,
   IconSidebarAuthFiles,
   IconSidebarConfig,
   IconSidebarDashboard,
@@ -532,9 +533,11 @@ function MainLayoutContent({ routeBase = '', demoMode = false }: MainLayoutProps
         icon: sidebarIcons.monitoring,
       }
     : null;
-  const usageMaintenanceNavItem: NavItem | null =
+  const embeddedManagerAvailable =
     featureAvailability.panelHostMode === 'manager_embedded' &&
-    featureAvailability.managerServiceAvailable
+    featureAvailability.managerServiceAvailable;
+  const usageMaintenanceNavItem: NavItem | null =
+    embeddedManagerAvailable
       ? {
           path: '/usage-maintenance',
           label: t('nav.usage_maintenance', { defaultValue: 'Usage Maintenance' }),
@@ -553,6 +556,16 @@ function MainLayoutContent({ routeBase = '', demoMode = false }: MainLayoutProps
       icon: sidebarIcons.logs,
     },
   ];
+  const securityNavItems: NavItem[] = embeddedManagerAvailable
+    ? [
+        {
+          path: '/security-center',
+          label: t('nav.security_center'),
+          shortLabel: navShortLabel('nav.security_center', t('nav.security_center')),
+          icon: <IconShieldCheck size={SIDEBAR_ICON_SIZE} />,
+        },
+      ]
+    : [];
   const pluginControlNavItems: NavItem[] = pluginControlMenuVisible
     ? [
         {
@@ -611,6 +624,7 @@ function MainLayoutContent({ routeBase = '', demoMode = false }: MainLayoutProps
       },
     ],
     operationNavItems,
+    securityNavItems,
     pluginResourceNavItems,
     [
       {

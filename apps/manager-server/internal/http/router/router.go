@@ -19,6 +19,7 @@ import (
 	proxycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/proxy"
 	quotacooldowncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotacooldown"
 	quotasnapshotcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotasnapshot"
+	securitycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/securitycenter"
 	setupcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/setup"
 	systemcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/system"
 	updatecheckcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/updatecheck"
@@ -27,6 +28,7 @@ import (
 	proxysvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/proxy"
 )
 
+// New 注册安全中心管理端点，复用现有日志中间件的响应状态。
 func New(appCtx *app.Context) http.Handler {
 	healthHandler := &healthcontroller.Handler{ServiceID: appCtx.ServiceID}
 	systemHandler := &systemcontroller.Handler{App: appCtx}
@@ -46,6 +48,9 @@ func New(appCtx *app.Context) http.Handler {
 	panelHandler := &panelcontroller.Handler{App: appCtx}
 
 	mux := http.NewServeMux()
+	center := middleware.WithCORS(appCtx.Config, securitycontroller.New(appCtx))
+	mux.HandleFunc("/usage-service/security-center", center)
+	mux.HandleFunc("/usage-service/security-center/", center)
 	// IP 库更新与程序版本检查独立，两个入口均要求面板授权。
 	regions := &ipregioncontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/ipregion/check", middleware.WithCORS(appCtx.Config, regions.Handle))
@@ -66,7 +71,9 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc("/apple-touch-icon.png", panelHandler.AppleTouchIcon)
 	mux.HandleFunc("/", rootHandler(appCtx, usageHandler, modelPriceHandler, apiKeyAliasHandler, accountActionHandler, codexInspectionHandler, dashboardHandler, monitoringHandler, quotaSnapshotHandler, managerConfigHandler, proxyHandler))
 
-	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux))))
+	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), func(r *http.Request, status int) {
+		appCtx.SecurityCenter.Observe(r, status)
+	})))
 }
 
 // refuseNonCanonicalProxyPaths fails closed with 404 before http.ServeMux can

@@ -1,0 +1,405 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/SegmentedTabs';
+import { Select } from '@/components/ui/Select';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import {
+  IconBan, IconChevronLeft, IconChevronRight, IconEye, IconFileText, IconLayoutDashboard,
+  IconPlus, IconRefreshCw, IconRotateCcw, IconSearch, IconSettings, IconShieldCheck, IconTriangleAlert,
+} from '@/components/ui/icons';
+import { isDemoMode } from '@/features/demo/demoMode';
+import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
+import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
+import { useAuthStore } from '@/stores';
+import { demoBans, demoBoard, demoLookup } from './demo';
+import { ManualBanDialog } from './ManualBanDialog';
+import { Overview } from './Overview';
+import { Settings } from './Settings';
+import { empty, labels, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
+import s from './SecurityCenter.module.scss';
+
+const initialPage = { page: 1, pageSize: 10 };
+
+// 所有主列表共用页大小选项，按后端实际返回的页码处理删除或过期后的末页。
+function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
+  total: number;
+  loading: boolean;
+  t: Translate;
+  onChange: (next: Paging) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  return <div className={s.between}>
+    <small>{total.toLocaleString()} {t('条记录', 'records')}</small>
+    <div className={s.row}>
+      <Select
+        className={s.pageSize}
+        ariaLabel={t('每页条数', 'Page size')}
+        value={String(pageSize)}
+        options={[10, 20, 50].map(size => ({ value: String(size), label: size + t(' 条/页', ' / page') }))}
+        disabled={loading}
+        onChange={size => onChange({ page: 1, pageSize: Number(size) })}
+      />
+      <Button size="sm" variant="secondary" disabled={page <= 1 || loading}
+        onClick={() => onChange({ page: page - 1, pageSize })}><IconChevronLeft size={14} />{t('上一页', 'Previous')}</Button>
+      <small>{page} / {pages}</small>
+      <Button size="sm" variant="secondary" disabled={page >= pages || loading}
+        onClick={() => onChange({ page: page + 1, pageSize })}>{t('下一页', 'Next')}<IconChevronRight size={14} /></Button>
+    </div>
+  </div>;
+}
+
+// 面板只查询聚合结果。切换条件或离开页面时取消旧请求，避免跨页展示旧的封禁状态。
+export function SecurityCenterPage() {
+  const { i18n } = useTranslation();
+  const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
+  const demo = __DEMO_SITE__ && isDemoMode();
+  const { managerServiceBase } = usePanelFeatureAvailability();
+  const key = useAuthStore(state => state.managementKey);
+  const api = useMemo(() => securityApi(managerServiceBase, key), [managerServiceBase, key]);
+  const [query, setQuery] = useState<Query>({ ...empty, tab: 'overview', days: 1, ...initialPage });
+  const [filters, setFilters] = useState(empty);
+  const [data, setData] = useState<Board>();
+  const [summary, setSummary] = useState<BanSummary>();
+  const [banPage, setBanPage] = useState<Paging>(initialPage);
+  const [banLoading, setBanLoading] = useState(false);
+  const [bans, setBans] = useState<Bans>();
+  const [settings, setSettings] = useState(false);
+  const [auto, setAuto] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [bridgeError, setBridgeError] = useState(false);
+  const [actionError, setActionError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [auditWarning, setAuditWarning] = useState(false);
+  const [stopError, setStopError] = useState(false);
+  const [ip, setIp] = useState('');
+  // 切换管理连接时卸载旧弹窗，取消尚未完成的批次，避免把已确认的地址发往其他实例。
+  const [banApi, setBanApi] = useState<typeof api | null>(null);
+  const adding = banApi === api && query.tab === 'bans';
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision(r => r + 1);
+  useHeaderRefresh(refresh, !settings);
+  useEffect(() => {
+    if (settings || adding || busy || (!demo && (!key || !managerServiceBase))) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function load() {
+      setLoading(true);
+      try {
+        const board = demo ? demoBoard(query) : await api.board(query, signal);
+        if (signal.aborted) return;
+        setData(board);
+        setFailed(false);
+        if (query.tab === 'overview') {
+          setSummary(undefined);
+          setBridgeError(false);
+          if (board.Bridge && board.Config.Mode !== 'off') {
+            const ips = (board.IPs ?? []).map(item => item.Label);
+            try {
+              const result = demo ? demoLookup(ips) : await api.lookup(ips, signal);
+              if (!signal.aborted) setSummary(result);
+            } catch {
+              if (!signal.aborted) setBridgeError(true);
+            }
+          }
+        }
+      } catch {
+        if (!signal.aborted) {
+          setFailed(true);
+          setData(undefined);
+          setSummary(undefined);
+        }
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+          if (auto) timer = window.setTimeout(load, 15000);
+        }
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [api, query, revision, auto, demo, busy, adding, settings, key, managerServiceBase]);
+
+  // 当前名单与历史使用独立请求，翻页、按时间筛选历史时不反复读取宿主机。
+  const showBans = query.tab === 'bans' && data?.Bridge;
+  useEffect(() => {
+    if (!showBans || settings || adding || busy || (!demo && (!key || !managerServiceBase))) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function load() {
+      setBanLoading(true);
+      try {
+        const result = demo ? demoBans(banPage) : await api.list(banPage, signal);
+        if (signal.aborted) return;
+        setBans(result);
+        setBridgeError(false);
+      } catch {
+        if (signal.aborted) return;
+        setBans(undefined);
+        setBridgeError(true);
+      } finally {
+        if (!signal.aborted) {
+          setBanLoading(false);
+          if (auto) timer = window.setTimeout(load, 15000);
+        }
+      }
+    }
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [api, showBans, banPage, revision, auto, demo, busy, adding, settings, key, managerServiceBase]);
+
+  const tabs = {
+    overview: t('安全概览', 'Overview'), events: t('安全事件', 'Events'),
+    bans: t('IP 封禁管理', 'IP bans'), audit: t('管理审计', 'Audit'),
+  };
+  const tabItems: SegmentedTabItem<Tab>[] = [
+    { id: 'overview', label: <span className={s.tabLabel}><IconLayoutDashboard size={16} />{tabs.overview}</span> },
+    { id: 'events', label: <span className={s.tabLabel}><IconTriangleAlert size={16} />{tabs.events}</span> },
+    { id: 'bans', label: <span className={s.tabLabel}><IconBan size={16} />{tabs.bans}</span> },
+    { id: 'audit', label: <span className={s.tabLabel}><IconFileText size={16} />{tabs.audit}</span> },
+  ];
+  const mode = data?.Config.Mode;
+  const modes = { off: t('已关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
+  const names = labels(t);
+  const tab = query.tab;
+  const changeTab = (next: Tab, address = '') => {
+    const f = { ...empty, ip: address };
+    setFilters(f);
+    setBanApi(null);
+    setQuery({ ...f, tab: next, days: query.days, page: 1, pageSize: query.pageSize });
+    setBanPage(initialPage);
+    setBans(undefined);
+    setSummary(undefined);
+    setBridgeError(false);
+    setActionError(false);
+    setData(undefined);
+  };
+
+  // 解禁始终可用，包括关闭采集后。失败时重新查询实际名单，避免乐观显示。
+  async function unban(address: string) {
+    if (demo || busy || !address) return;
+    const message = t('解除三个专属 Jail 中的封禁？', 'Release from all three dedicated jails?');
+    if (!window.confirm(message + '\n' + address)) return;
+    setBusy(true);
+    setActionError(false);
+    try {
+      const response = await api.unban(address);
+      setAuditWarning(response.data.AuditWarning);
+      setIp('');
+    } catch {
+      setActionError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 独立于概览和配置草稿，即使统计读取失败也能发起停用。
+  async function stop() {
+    if (demo || busy || !window.confirm(t('立即停止采集和自动封禁？已有封禁仍生效。', 'Stop collection and automatic bans? Existing bans remain active.'))) return;
+    setBusy(true);
+    setStopError(false);
+    try {
+      await api.stop();
+      setSettings(false);
+    } catch {
+      setStopError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
+  const live = data?.Bridge && bans && !demo && !busy && !banLoading;
+  const pager = data && <Pager t={t} loading={loading} total={tab === 'overview' ? data.Hosts : data.Total}
+    page={data.Page} pageSize={query.pageSize} onChange={next => setQuery({ ...query, ...next })} />;
+  return <div className={s.page}>
+    <section className={s.controls}>
+      <div className={s.between}>
+        {settings ? <h2>{t('安全中心', 'Security Center')}</h2> : (
+          <SegmentedTabs
+            idBase="security-tab"
+            items={tabItems}
+            activeTab={tab}
+            ariaLabel={t('安全中心', 'Security Center')}
+            onChange={changeTab}
+          />
+        )}
+        <div className={s.row}>
+          {mode && <span className={s.badge} data-mode={mode}>
+            {mode === 'observe' ? <IconEye size={14} /> : <IconShieldCheck size={14} />}
+            {modes[mode]}
+          </span>}
+          {demo && <small>{t('演示数据 · 只读', 'Demo · read only')}</small>}
+          {!demo && !settings && (failed || mode === 'protect' || mode === 'observe') &&
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => void stop()}>{t('紧急停用', 'Stop now')}</Button>}
+          {!settings && <Button size="sm" variant="secondary" disabled={!data || busy} onClick={() => setSettings(true)}>
+            <IconSettings size={16} />{t('安全设置', 'Settings')}
+          </Button>}
+        </div>
+      </div>
+      {!settings && <div className={s.toolbar}>
+        <div className={s.between}>
+          <div className={s.row}>
+            <SegmentedTabs
+              className={s.range}
+              idBase="security-days"
+              ariaLabel={t('时间范围', 'Window')}
+              activeTab={String(query.days)}
+              items={[
+                { id: '1', label: t('近 24 小时', '24 hours') },
+                { id: '7', label: t('近 7 天', '7 days') },
+                { id: '30', label: t('近 30 天', '30 days') },
+              ]}
+              onChange={days => setQuery({ ...query, days: Number(days), page: 1 })}
+            />
+            {tab === 'overview' && data && !demo && <small>
+              {t('概览缓存 30 秒 · ', 'Overview cached for 30s · ')}{new Date(data.Now * 1000).toLocaleTimeString()}
+            </small>}
+          </div>
+          <div className={s.row}>
+            <ToggleSwitch checked={auto} onChange={setAuto} label={t('自动刷新 · 15 秒', 'Auto refresh · 15s')} />
+            <Button variant="secondary" size="sm" loading={loading} onClick={refresh}>
+              {!loading && <IconRefreshCw size={15} />}{t('刷新', 'Refresh')}
+            </Button>
+          </div>
+        </div>
+        {tab !== 'overview' && <form className={s.filters} onSubmit={e => {
+          e.preventDefault();
+          setQuery({ ...query, ...filters, source: filters.source.trim(), path: filters.path.trim(), page: 1 });
+        }}>
+          <Input
+            aria-label={t('客户端 IP', 'Client IP')}
+            placeholder={t('客户端 IP', 'Client IP')}
+            value={filters.ip}
+            onChange={e => setFilters({ ...filters, ip: e.target.value.trim() })}
+          />
+          <Input
+            aria-label={t('日志来源', 'Log source')}
+            placeholder={t('日志来源', 'Log source')}
+            value={filters.source}
+            onChange={e => setFilters({ ...filters, source: e.target.value })}
+          />
+          <Select
+            value={filters.kind}
+            ariaLabel={t('事件类型', 'Type')}
+            options={[
+              { value: '', label: t('全部类型', 'All types') },
+              ...Object.entries(names).map(([value, label]) => ({ value, label })),
+            ]}
+            onChange={kind => setFilters({ ...filters, kind })}
+          />
+          <Input
+            aria-label={t('路径 / 原因', 'Path / reason')}
+            placeholder={t('路径 / 原因', 'Path / reason')}
+            value={filters.path}
+            onChange={e => setFilters({ ...filters, path: e.target.value })}
+          />
+          <Input
+            aria-label={t('状态码', 'Status')}
+            placeholder={t('状态码', 'Status')}
+            inputMode="numeric"
+            value={filters.status}
+            onChange={e => setFilters({ ...filters, status: e.target.value.trim() })}
+          />
+          <div className={s.actions}>
+            <Button type="submit" size="sm"><IconSearch size={15} />{t('筛选', 'Filter')}</Button>
+            <Button type="button" size="sm" variant="secondary" onClick={() => changeTab(tab)}>
+              <IconRotateCcw size={15} />{t('重置', 'Reset')}
+            </Button>
+          </div>
+        </form>}
+      </div>}
+      {mode === 'off' && <small>{t('采集与自动封禁已关闭。建议先在安全设置中开启「仅观察」，核对来源 IP。', 'Collection and automatic bans are off. Start in Observe mode and verify the source IPs.')}</small>}
+      {mode === 'protect' && !data?.Config.Sources.some(src => src.Enabled && src.Trusted && src.Kind !== 'panel') &&
+        <div role="alert">{t('没有已验证的来源，自动封禁未生效。', 'No verified sources. Automatic bans inactive.')}</div>}
+      {failures.map(([name, h]) => <div key={name} role="alert">{name} · {h.Error === 'binding_changed'
+        ? t('CPA 地址已改变，请核对新来源并重新保存设置。', 'CPA address changed. Verify the new source and save settings.')
+        : h.Error === 'oversized'
+        ? t('单条日志超过 2 MiB，已保留进度。请核查 CPA 日志或切换文件采集。', 'Log entry over 2 MiB. Cursor preserved. Check CPA logs or switch to files.')
+        : h.Error === 'auth_rejected'
+        ? t('认证被拒，已暂停读取。修正连接后重新保存安全设置。', 'Authentication rejected. Fix the connection and save settings to resume.')
+        : t('处理失败，请检查日志源、存储与桥接。', 'Processing failed. Check source, storage and bridge.')}</div>)}
+      {stopError && <div role="alert">{t('停用未确认，请检查当前模式、存储和宿主机桥接。', 'Stop not confirmed. Check mode, storage and the host bridge.')}</div>}
+      {(data?.StopWarning || auditWarning) && <div role="alert">{t('安全存储写入异常，防护已暂停。操作审计或停用状态可能未持久化，请在重启前检查磁盘并重新保存设置。', 'Storage write failed. Protection paused. Check disk and save settings again before restarting. Audit or stop state may be incomplete.')}</div>}
+      {data && data.StoragePercent >= 80 && <div role="alert">{t('安全库已用 ', 'Security database usage ')}{data.StoragePercent}% · {t('请检查磁盘和保留天数。', 'Check disk space and retention.')}</div>}
+      {!!data?.Queued && <small>{t('待执行封禁 ', 'Queued bans ')}{data.Queued} · {t('重试中 ', 'Retrying ')}{data.Retrying}</small>}
+      {!!data?.Dropped && <div role="alert">{t('本次运行丢弃的面板事件 ', 'Dropped panel events ')}{data.Dropped}</div>}
+      {failed && <div role="alert">{t('安全中心读取失败，请检查管理权限和服务状态。', 'Security Center unavailable. Check permissions and service status.')}</div>}
+      {!settings && bridgeError && <div role="alert">{t('无法读取 Fail2ban，当前封禁状态未知。', 'Fail2ban unavailable. Ban status unknown.')}</div>}
+    </section>
+    {settings && data && <Settings board={data} t={t} demo={demo} save={async cfg => { await api.save(cfg); setStopError(false); setAuditWarning(false); }}
+      checkStatus={api.status} preview={api.preview} close={() => setSettings(false)} />}
+    {!settings && data && tab === 'overview' && <Overview key={query.days} data={data} pager={pager} bans={summary} t={t} inspect={address => changeTab('events', address)} />}
+    {!settings && failed && !demo && <section className={s.panel}>
+      <h3>{t('紧急解禁', 'Emergency unban')}</h3>
+      <div className={s.banBar}>
+        <Input aria-label={t('目标 IP', 'Target IP')} placeholder="IPv4 / IPv6" value={ip} onChange={e => setIp(e.target.value)} />
+        <Button disabled={busy || !ip.trim()} onClick={() => void unban(ip.trim())}>{t('解禁', 'Unban')}</Button>
+        {actionError && <div role="alert">{t('解禁未确认，请检查宿主机名单。', 'Unconfirmed. Check the host bans.')}</div>}
+      </div>
+    </section>}
+    {!settings && data && tab === 'bans' && <section className={s.panel}>
+      <div className={s.between}>
+        <h3>{t('当前封禁 · 专属 Jail', 'Active bans · dedicated jails')}</h3>
+        <div className={s.row}>
+          {bans && <small>{t('Cloudflare 名单同步', 'Cloudflare list sync')} · {bans.Cloudflare}</small>}
+          <Button size="sm" disabled={!bans || (!demo && (!live || mode === 'off'))} onClick={() => setBanApi(api)}>
+            <IconPlus size={16} />{t('添加封禁', 'Add ban')}
+          </Button>
+        </div>
+      </div>
+      {!data.Bridge && <small>{t('未配置宿主机桥接，请先完成 Fail2ban 部署。', 'Install the Fail2ban host bridge first.')}</small>}
+      <div className={s.banBar}>
+        <Input aria-label={t('解禁 IP', 'IP to release')} placeholder={t('输入要解禁的 IPv4 / IPv6', 'IPv4 / IPv6 to release')}
+          value={ip} onChange={e => setIp(e.target.value)} />
+        <Button variant="secondary" size="sm" disabled={demo || busy || !data.Bridge || !ip.trim()}
+          onClick={() => void unban(ip.trim())}><IconShieldCheck size={15} />{t('按 IP 解禁', 'Unban IP')}</Button>
+      </div>
+      {adding && bans && <ManualBanDialog
+        t={t}
+        api={api}
+        demo={demo}
+        onAuditWarning={() => setAuditWarning(true)}
+        onClose={() => setBanApi(null)}
+      />}
+      {bans?.ReasonsUnavailable && <div role="alert">{t('暂时无法读取封禁原因，当前名单仍可用。', 'Reasons unavailable. The live ban list is still available.')}</div>}
+      {actionError && <div role="alert">{t('操作未确认，请检查保护名单、桥接和实时封禁状态。', 'Unconfirmed. Check the allowlist, bridge and current bans.')}</div>}
+      {data.Bridge && bans && <div className={s.scroll}><table>
+        <thead><tr><th>IP</th><th>Jail</th><th>{t('最近封禁原因', 'Last ban reason')}</th><th>{t('到期时间（宿主机）', 'Expires (host time)')}</th><th>{t('操作', 'Actions')}</th></tr></thead>
+        <tbody>{bans.Bans.map(b => <tr key={b.IP + b.Jail}>
+          <td>{b.IP}</td><td>{b.Jail}</td>
+          <td className={s.reason}>{b.Reason || '—'}</td><td>{b.Jail === 'permanent' ? t('永久', 'Permanent') : b.Until || '—'}</td>
+          <td><Button size="xs" variant="secondary" disabled={!live} onClick={() => void unban(b.IP)}>{t('解禁', 'Unban')}</Button></td>
+        </tr>)}</tbody>
+      </table>{!bans.Bans.length && <small>{t('当前没有封禁', 'No active bans')}</small>}</div>}
+      {data.Bridge && bans && <Pager t={t} loading={banLoading || busy} total={bans.Total}
+        page={bans.Page} pageSize={banPage.pageSize} onChange={setBanPage} />}
+    </section>}
+    {!settings && data && tab !== 'overview' && <section className={s.panel}>
+      <h3>{tab === 'bans' ? t('封禁历史', 'Ban history') : tabs[tab]}</h3>
+      {tab === 'audit' && <small>{t('按访问日志和操作结果记录。管理写请求仅表示返回 2xx，共享密钥无法区分个人。', 'Write requests indicate a 2xx response. Shared keys do not identify individual administrators.')}</small>}
+      <div className={s.scroll}><table>
+        <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'), t('事件', 'Event'),
+          t('请求 / 原因', 'Request / reason'), t('状态码', 'Status')].map(v => <th key={v}>{v}</th>)}</tr></thead>
+        <tbody>{data.Events?.map(e => <tr key={e.ID}>
+          <td>{new Date(e.At * 1000).toLocaleString()}</td><td>{e.Source}</td>
+          <td>{e.IP || '—'}{e.Peer && <div><small>{t('操作对端 ', 'Operator peer ')}{e.Peer}</small></div>}</td><td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
+          <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
+            ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
+          <td>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</td><td>{e.Status || '—'}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {pager}
+    </section>}
+  </div>;
+}

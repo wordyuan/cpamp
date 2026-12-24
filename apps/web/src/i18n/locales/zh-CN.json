@@ -246,6 +246,7 @@
     "plugin_store": "插件商店",
     "plugin_store_short": "商店",
     "usage_analytics": "用量分析",
+    "security_center": "安全中心",
     "monitoring_center": "请求监控",
     "monitoring_center_short": "监控",
     "account_actions": "认证异常",

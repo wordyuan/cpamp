@@ -27,6 +27,7 @@ import (
 	panelsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/panel"
 	proxysvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/proxy"
 	quotasnapshotsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/quotasnapshot"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 	setupsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/setup"
 	updatechecksvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/updatecheck"
 	usagesvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/usage"
@@ -46,6 +47,7 @@ type DatabaseMaintenanceStatusProvider interface {
 }
 
 type Context struct {
+	SecurityCenter     *securitycenter.Service
 	UpdateCheckService *updatechecksvc.Service
 	Config             config.Config
 	Store              *store.Store

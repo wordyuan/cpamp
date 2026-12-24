@@ -1,0 +1,21 @@
+# 合并进现有服务，保留原有 /data、端口和其他配置。未使用的日志目录和桥接挂载可分别删除。
+services:
+  cpa-manager-plus:
+    environment:
+      CPAMP_SECURITY_LOG_ROOT: /security-logs
+      CPAMP_SECURITY_SOCKET: /var/lib/cpamp-security/control.sock
+    group_add:
+      - "${CPAMP_SECURITY_GID:?set the numeric cpamp-security group ID}"
+    volumes:
+      - type: bind
+        source: ${NPM_LOG_DIR:?set NPM_LOG_DIR}
+        target: /security-logs/npm
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/cpamp-security
+        target: /var/lib/cpamp-security
+        read_only: true
+        bind:
+          create_host_path: false
