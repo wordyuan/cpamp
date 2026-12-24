@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS events(
  live INTEGER NOT NULL, peer TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', operation TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS sc_manual_actions ON events(ip,id DESC) WHERE kind IN ('ban','unban');
 CREATE INDEX IF NOT EXISTS sc_time ON events(at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS sc_overview ON events(at,kind,ip,source,path,risk);
 CREATE INDEX IF NOT EXISTS sc_released ON events(ip,at DESC) WHERE kind='unban';
 CREATE INDEX IF NOT EXISTS sc_actions ON events(at DESC,id DESC) WHERE kind IN ('ban','unban','failure','pending');
 CREATE INDEX IF NOT EXISTS sc_rule ON events(source,ip,kind,live,at);
