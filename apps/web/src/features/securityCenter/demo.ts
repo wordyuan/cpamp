@@ -1,3 +1,4 @@
+import { listKinds } from './security';
 import type { Bans, BanSummary, Board, HistoryScope, Item, Paging, Query, SecurityEvent } from './security';
 
 const banned = Array.from({ length: 23 }, (_, i) => ({
@@ -43,7 +44,7 @@ function demoEvents(now: number): SecurityEvent[] {
       Region: ['中国 · 广东省 · 深圳市', '日本 · 大阪府 · 大阪市', '美国 · 加利福尼亚州 · 旧金山'][i % 3],
       ISP: i % 3 === 0 ? '中国电信' : '',
       Method, Operation,
-      Risk: i % 9 === 0 && Kind === 'auth',
+      Risk: i % 9 === 0 && (Kind === 'auth' || Kind === 'change'),
     };
   });
   events.unshift({
@@ -53,16 +54,17 @@ function demoEvents(now: number): SecurityEvent[] {
   return events;
 }
 
-// 封禁记录只供查看。两个范围合并时按原始记录判断一次，避免重复计算共有请求。
-function canClearDemoEvent(kind: string, scope: HistoryScope) {
-  if (kind === 'ban') return false;
-  if (kind === 'settings') return scope !== 'events';
-  return scope !== 'audit' || !['scan', 'model', 'model_list'].includes(kind);
+// 安全事件只展示高风险管理读写，管理审计仍保留普通操作。
+function isSecurityEvent(e: SecurityEvent) {
+  return listKinds.events.includes(e.Kind) && (e.Risk || !['access', 'change'].includes(e.Kind));
 }
 
 // 预览统计全部演示历史，不应用当前页面的日期、筛选和分页。
 export function demoHistoryCount(scope: HistoryScope) {
-  return demoEvents(Math.floor(Date.now() / 1000)).filter(e => canClearDemoEvent(e.Kind, scope)).length;
+  return demoEvents(Math.floor(Date.now() / 1000)).filter(e => {
+    if (listKinds.bans.includes(e.Kind) || e.Kind === 'cleanup') return false;
+    return (scope !== 'audit' && isSecurityEvent(e)) || (scope !== 'events' && listKinds.audit.includes(e.Kind));
+  }).length;
 }
 
 // 示例地址使用固定的城市级归属地，确保同一 IP 在排行与事件明细中显示一致。
@@ -74,9 +76,8 @@ export function demoBoard(q: Query): Board {
     && (!q.operation || e.Operation === q.operation)
     && (!q.source || e.Source === q.source) && (!q.path || e.Path === q.path || e.Reason === q.path)
     && (!q.status || String(e.Status) === q.status)
-    && (q.tab === 'bans' ? e.Kind === 'ban' : q.tab === 'audit' ? e.Kind === 'ban' || canClearDemoEvent(e.Kind, 'audit')
-      : canClearDemoEvent(e.Kind, 'events')));
-  const suspicious = events.filter(e => ['auth', 'denied', 'model', 'model_list', 'scan'].includes(e.Kind));
+    && (q.tab === 'bans' || q.tab === 'audit' ? listKinds[q.tab].includes(e.Kind) : isSecurityEvent(e)));
+  const suspicious = events.filter(isSecurityEvent);
   function group(label: (e: SecurityEvent) => string) {
     const result = new Map<string, Item>();
     for (const e of suspicious) {

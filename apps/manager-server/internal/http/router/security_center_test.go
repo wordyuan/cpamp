@@ -18,7 +18,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
 
-// 直接访问 CPA 的日志独立导入。相同路径的上游 401 与本地 401 必须按真实响应来源区分。
+// 用管理审计同时核对普通操作和拒绝请求，区分直接访问 CPA、上游 401 与本地 401。
 func TestSecurityCenterIndependentLogs(t *testing.T) {
 	const login = "/v0/management/config"
 	const files = "/v0/management/auth-files"
@@ -62,7 +62,7 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	defer cancel()
 	board := func(source string) securitycenter.Dashboard {
 		t.Helper()
-		d, err := s.Board(ctx, url.Values{"tab": {"events"}, "source": {source}})
+		d, err := s.Board(ctx, url.Values{"tab": {"audit"}, "source": {source}})
 		if err != nil {
 			t.Fatal(err)
 		}

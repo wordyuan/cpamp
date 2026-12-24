@@ -18,7 +18,7 @@ import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
-import { empty, labels, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type SecurityEvent, type Tab, type Translate } from './security';
+import { empty, labels, listKinds, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type SecurityEvent, type Tab, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 const initialPage = { page: 1, pageSize: 10 };
@@ -342,9 +342,7 @@ export function SecurityCenterPage() {
             ariaLabel={t('事件类型', 'Type')}
             options={[
               { value: '', label: t('全部类型', 'All types') },
-              ...Object.entries(names)
-                .filter(([kind]) => tab !== 'bans' || ['ban', 'unban', 'failure', 'pending'].includes(kind))
-                .map(([value, label]) => ({ value, label })),
+              ...listKinds[tab].map(value => ({ value, label: names[value] })),
             ]}
             onChange={kind => setFilters({ ...filters, kind })}
           />
@@ -480,6 +478,10 @@ export function SecurityCenterPage() {
       {forwards.size > 0 && fold && <small>{t(
         '本页同秒、同接口和状态的一对成功记录可能来自同一次转发。展开来源可查看 CPA 地址，分页和总数仍按原始记录计算。',
         'Matching successful requests in the same second on this page may be related. Expand the source for CPA details. Page sizes and totals count original records.'
+      )}</small>}
+      {tab === 'events' && <small>{t(
+        '显示认证失败、访问被拒、敏感路径探测和高风险操作。普通管理读写及其他管理请求错误请查看「管理审计」。',
+        'Shows authentication failures, access denials, sensitive path scans and high-risk actions. See Admin audit for routine reads, writes and other management errors.'
       )}</small>}
       {tab === 'audit' && <small>{t('按请求方法和接口记录。读取配置也可能是自动刷新。状态码仅反映接口响应，共享密钥无法区分个人。', 'Method and endpoint identify the request. Configuration reads include refreshes. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
       <div className={s.scroll}><table>

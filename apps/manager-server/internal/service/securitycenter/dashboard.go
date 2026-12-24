@@ -81,7 +81,7 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 			d.IPs = d.IPs[min(offset, len(d.IPs)):min(offset+size, len(d.IPs))]
 		} else {
 			where, args := d.eventFilter(q)
-			d.IPs, err = s.rankIPs(ctx, where+suspectFilter, args, size, offset)
+			d.IPs, err = s.rankIPs(ctx, where, args, size, offset)
 			if err != nil {
 				return Dashboard{}, err
 			}
@@ -142,9 +142,7 @@ func (s *Service) cachedOverview(ctx context.Context, days int64, q url.Values) 
 	}
 }
 
-const suspectFilter = " AND (kind IN ('auth','denied','scan','model','model_list') OR risk=1)"
-
-// 清理边界和筛选条件统一在计数、汇总和分页前生效，封禁历史始终独立查询。
+// 概览与安全事件共用风险范围。清理边界和筛选条件在计数、汇总和分页前生效。
 func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	where := "at>=? AND at<=?"
 	args := []any{d.Since, d.Now}
@@ -252,9 +250,8 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		return d, err
 	}
 	if q.Get("tab") == "overview" {
-		filter := where + suspectFilter
 		err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE kind='auth'),count(DISTINCT ip),
-			count(*) FILTER(WHERE kind='denied'),count(*) FILTER(WHERE risk) FROM events WHERE `+filter, args...).Scan(&d.Failures, &d.Hosts, &d.Denied, &d.High)
+			count(*) FILTER(WHERE kind='denied'),count(*) FILTER(WHERE risk) FROM events WHERE `+where, args...).Scan(&d.Failures, &d.Hosts, &d.Denied, &d.High)
 		if err != nil {
 			return d, err
 		}
@@ -266,7 +263,7 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 			{"path", "2 DESC,1 ASC LIMIT 10", &d.Routes},
 			{"(at-" + strconv.FormatInt(d.Since, 10) + ")/" + strconv.FormatInt(d.Step, 10), "1 ASC", &d.Trend},
 		} {
-			rows, err := s.db.QueryContext(ctx, "SELECT "+group.expr+",count(*),max(at),sum(risk) FROM events WHERE "+filter+" GROUP BY 1 ORDER BY "+group.order, args...)
+			rows, err := s.db.QueryContext(ctx, "SELECT "+group.expr+",count(*),max(at),sum(risk) FROM events WHERE "+where+" GROUP BY 1 ORDER BY "+group.order, args...)
 			if err != nil {
 				return d, err
 			}
@@ -283,7 +280,7 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 				return d, err
 			}
 		}
-		d.IPs, err = s.rankIPs(ctx, filter, args, 50, 0)
+		d.IPs, err = s.rankIPs(ctx, where, args, 50, 0)
 		if err != nil {
 			return d, err
 		}
@@ -305,8 +302,8 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 	}
 	page, size := pagination(q, d.Total)
 	d.Page = page
-	// 前后各多读一条以判断同秒请求是否跨页。跨页时看不到完整候选集，保留该秒全部原始行。
-	group := (q.Get("tab") == "events" || q.Get("tab") == "audit") && q.Get("source") == "" && q.Get("ip") == ""
+	// 只有管理审计包含可折叠的普通成功请求。前后各多读一条，跨页同秒的记录不折叠。
+	group := q.Get("tab") == "audit" && q.Get("source") == "" && q.Get("ip") == ""
 	offset, limit := (page-1)*size, size
 	if group {
 		limit++

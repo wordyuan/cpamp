@@ -165,7 +165,7 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
           update(index, { Binding: r.Binding, Trusted: old.Trusted && !!r.Binding && r.Binding === old.Binding });
         }
         setResult(Sources[index].Name + ' · ' + (r.Files?.join(', ') || 'API') + ' · ' +
-          t('安全事件 / 读取行数 ', 'Events / lines ') + r.Matched + ' / ' + r.Lines);
+          t('匹配记录 / 读取行数 ', 'Matched records / lines ') + r.Matched + ' / ' + r.Lines);
       }
     } catch {
       if (index === undefined && cfg.Mode === 'protect') setRevision(n => n + 1);
@@ -300,11 +300,11 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
               />
             </div>
             <small>{cfg.ForwardedLogSource ? t(
-              '收到 CPA 响应后仅从所选来源采集，面板不再另存客户端 IP。请确认该来源对应当前 CPA，并已记录真实 IP。首次轮询前、采集报错或超时时，面板会保留记录。',
-              'Requests answered by CPA are logged by the selected source only. Verify it covers this CPA and records client IPs. The panel keeps a copy until the first poll and on collection errors or timeouts.'
+              '转发请求以所选 CPA 日志为准，面板不再另存客户端 IP。即使试读成功，CPA 也可能只记录内网地址。要保留面板解析的 IP，请选「完整采集」。首次轮询前、采集报错、积压或超时时仍保留面板记录。',
+              'For forwarded requests, the selected CPA log may show a private address even if the preview works. Choose Full logging to retain the client IP seen by the panel. The panel keeps a copy before the first poll and during errors, backlogs or timeouts.'
             ) : t(
-              '完整采集保留两侧记录。要避免重复，请启用对应的 CPA 日志来源并选择独立采集。两种策略都不影响直接访问 CPA 的记录。',
-              'Full logging keeps both records. Enable the matching CPA source and select independent logging to avoid duplicates. Direct CPA requests are unaffected.'
+              '完整采集保留面板解析的客户端 IP 和 CPA 记录的地址。「管理审计」可折叠疑似转发。两种策略都不影响直接访问 CPA 的记录。',
+              'Full logging retains both the client IP seen by the panel and the address logged by CPA. Admin audit can group possible forwards. Direct CPA requests are unaffected.'
             )}</small>
             <div className={s.row}>
               <strong>{t('客户端 IP 来源', 'Client IP source')}</strong>

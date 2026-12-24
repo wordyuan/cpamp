@@ -109,6 +109,14 @@ export type Paging = { page: number; pageSize: number };
 export type Query = Filters & Paging & { tab: Tab | 'active'; days: number };
 export type Translate = (zh: string, en: string) => string;
 
+// 列表筛选和演示数据共用各页可见类型。管理读写仅在标记为高风险时进入安全事件。
+const banKinds = ['ban', 'unban', 'failure', 'pending'];
+export const listKinds = {
+  events: ['auth', 'denied', 'model_list', 'model', 'scan', 'change', 'access'],
+  audit: ['auth', 'denied', 'request_error', 'change', 'access', 'settings', 'cleanup', ...banKinds],
+  bans: banKinds,
+};
+
 // 统一安全事件和规则的名称，避免把模型 401 直接解释成客户端密钥错误。
 export function labels(t: Translate): Record<string, string> {
   return {

@@ -8,15 +8,17 @@ import (
 	"time"
 )
 
-// 同一条管理请求可同时出现在两张列表。分别保存清理到的自增 ID，禁止通过时间推断新旧记录。
+// 管理 401/403 和高风险读写在两张列表共享。查询、清理和回收共用分类，各列表按自增 ID 独立清理。
 const (
 	eventsThrough = "coalesce((SELECT cast(v AS INTEGER) FROM state WHERE k='clear:events'),0)"
 	auditThrough  = "coalesce((SELECT cast(v AS INTEGER) FROM state WHERE k='clear:audit'),0)"
-	sharedKinds   = "kind IN ('auth','denied','access','change','request_error')"
+	adminActions  = "kind IN ('access','change')"
+	sharedKinds   = "(kind IN ('auth','denied') OR (" + adminActions + " AND risk=1))"
+	auditKinds    = "(kind IN ('settings','request_error') OR (" + adminActions + " AND risk=0))"
 	eventKinds    = "kind IN ('scan','model','model_list')"
 	banKinds      = "kind IN ('ban','unban','failure','pending')"
 	visibleEvents = "(id>" + eventsThrough + " AND (" + sharedKinds + " OR " + eventKinds + "))"
-	visibleAudit  = "(id>" + auditThrough + " AND (" + sharedKinds + " OR kind='settings'))"
+	visibleAudit  = "(id>" + auditThrough + " AND (" + sharedKinds + " OR " + auditKinds + "))"
 )
 
 var ErrInvalidCleanup = errors.New("invalid or outdated history preview")
@@ -105,7 +107,7 @@ func (s *Service) ClearHistory(ctx context.Context, preview HistoryPreview, peer
 // 采集容差和任务有效期，且不能删除仍待复核的认证依据。独立的封禁操作不在回收范围内。
 func (s *Service) pruneCleared(ctx context.Context) (int64, error) {
 	const removable = "(" + eventKinds + " AND id<=" + eventsThrough + ") OR " +
-		"(kind='settings' AND id<=" + auditThrough + ") OR " +
+		"(" + auditKinds + " AND id<=" + auditThrough + ") OR " +
 		"(" + sharedKinds + " AND id<=min(" + eventsThrough + "," + auditThrough + "))"
 	const evidenceSeconds = 86400 + maxSourceInterval + 30 + 300
 	result, err := s.db.ExecContext(ctx, `DELETE FROM events WHERE id IN (

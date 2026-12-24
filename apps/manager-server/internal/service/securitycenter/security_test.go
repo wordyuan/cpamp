@@ -170,24 +170,25 @@ func TestForwardedDownloadAudit(t *testing.T) {
 			if err = s.record(ctx, item.cfg, append([]Event{item.event}, upstream...), "", "", false); err != nil {
 				t.Fatal(err)
 			}
-			for _, tab := range []string{"events", "audit"} {
-				q := url.Values{"tab": {tab}}
-				d, err := s.Board(ctx, q)
-				if err != nil || len(d.Events) < 2 {
-					t.Fatal(tab, d.Events, err)
-				}
-				cpa, panel := d.Events[0], d.Events[1]
-				if cpa.Source != "CPA" || cpa.IP != "172.22.0.1" || cpa.PossiblePanelID != panel.ID ||
-					panel.Source != "CPAMP" || panel.IP != "203.0.113.9" || panel.Peer != "172.24.0.1" {
-					t.Fatal(tab, cpa, panel)
-				}
-				for _, e := range []Event{cpa, panel} {
-					q.Set("ip", e.IP)
-					filtered, err := s.Board(ctx, q)
-					if err != nil || filtered.Total != 1 || len(filtered.Events) != 1 ||
-						filtered.Events[0].ID != e.ID || filtered.Events[0].PossiblePanelID != 0 {
-						t.Fatal(tab, e.IP, filtered.Events, err)
-					}
+			if d, err := s.Board(ctx, url.Values{"tab": {"events"}}); err != nil || d.Total != 0 {
+				t.Fatal(d.Events, err)
+			}
+			q := url.Values{"tab": {"audit"}}
+			d, err := s.Board(ctx, q)
+			if err != nil || len(d.Events) < 2 {
+				t.Fatal(d.Events, err)
+			}
+			cpa, panel := d.Events[0], d.Events[1]
+			if cpa.Source != "CPA" || cpa.IP != "172.22.0.1" || cpa.PossiblePanelID != panel.ID ||
+				panel.Source != "CPAMP" || panel.IP != "203.0.113.9" || panel.Peer != "172.24.0.1" {
+				t.Fatal(cpa, panel)
+			}
+			for _, e := range []Event{cpa, panel} {
+				q.Set("ip", e.IP)
+				filtered, err := s.Board(ctx, q)
+				if err != nil || filtered.Total != 1 || len(filtered.Events) != 1 ||
+					filtered.Events[0].ID != e.ID || filtered.Events[0].PossiblePanelID != 0 {
+					t.Fatal(e.IP, filtered.Events, err)
 				}
 			}
 		})
@@ -258,7 +259,7 @@ func TestForwardPageBoundaries(t *testing.T) {
 	if err := s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
 		t.Fatal(err)
 	}
-	q := url.Values{"tab": {"events"}}
+	q := url.Values{"tab": {"audit"}, "kind": {"access"}}
 	first, err := s.Board(ctx, q)
 	if err != nil || first.Total != 13 || len(first.Events) != 10 || first.Events[8].PossiblePanelID != first.Events[7].ID {
 		t.Fatal(first.Events, err)

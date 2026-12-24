@@ -35,6 +35,14 @@ describe('SecurityCenter', () => {
     expect(page.Events).toContainEqual(expect.objectContaining({ Kind: 'model_list', Path: '/v1/models' }));
     expect(page.Events).toContainEqual(expect.objectContaining({ Kind: 'model', Path: '/v1/responses', Risk: false }));
     expect(page.Events?.some(v => v.Kind === 'ban')).toBe(false);
+    expect(demoBoard({ ...q, kind: 'access' }).Total).toBe(0);
+    expect(demoBoard({ ...q, kind: 'request_error' }).Total).toBe(0);
+    const writes = demoBoard({ ...q, kind: 'change' });
+    expect(writes.Total).toBeGreaterThan(0);
+    expect(writes.Events?.every(e => e.Risk)).toBe(true);
+    expect(demoBoard({ ...q, tab: 'overview' }).Total).toBe(page.Total);
+    expect(demoBoard({ ...q, tab: 'audit', kind: 'change' }).Total).toBeGreaterThan(writes.Total);
+    expect(demoBoard({ ...q, tab: 'audit', kind: 'scan' }).Total).toBe(0);
     const ip = '192.0.2.15';
     expect(demoBoard({ ...q, ip, page: 2 }).Events?.every(v => v.IP === ip)).toBe(true);
     expect(demoBoard({ ...q, tab: 'bans' }).Events?.every(v => v.Kind === 'ban')).toBe(true);
@@ -170,7 +178,7 @@ describe('SecurityCenter', () => {
   });
 
   it('groups flagged rows around the panel IP and can show both original records', async () => {
-    const board = demoBoard({ ...empty, tab: 'events', days: 1, page: 1, pageSize: 10 });
+    const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
     const event = board.Events!.find(e => e.Operation === 'files_download')!;
     board.Events = [
       { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1', PossiblePanelID: 1 },
@@ -185,7 +193,7 @@ describe('SecurityCenter', () => {
     let view!: ReactTestRenderer;
     try {
       await act(async () => { view = create(<SecurityCenterPage />); });
-      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-events' }).props.onClick());
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-audit' }).props.onClick());
       const rows = () => view.root.findByType('tbody').findAllByType('tr');
       expect(rows()).toHaveLength(1);
       expect(rows()[0].findAllByType('td')[2].children).toContain('203.0.113.9');
@@ -494,7 +502,8 @@ describe('SecurityCenter', () => {
     const q = { ...empty, days: 30, page: 1, pageSize: 10 };
     const events = demoBoard({ ...q, tab: 'events' }).Total;
     const audit = demoBoard({ ...q, tab: 'audit' }).Total - demoBoard({ ...q, tab: 'bans' }).Total;
-    const settings = demoBoard({ ...q, tab: 'audit', kind: 'settings' }).Total;
+    const onlyEvents = ['scan', 'model', 'model_list'].reduce((count, kind) =>
+      count + demoBoard({ ...q, tab: 'events', kind }).Total, 0);
     vi.stubGlobal('window', { clearTimeout });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(axios.post).mockClear();
@@ -519,9 +528,9 @@ describe('SecurityCenter', () => {
         expect(range().props.value).toBe(tab === 'audit' ? 'audit' : 'events');
         checkCount(tab === 'audit' ? audit : events);
         await act(async () => range().props.onChange('both'));
-        checkCount(events + settings);
+        checkCount(audit + onlyEvents);
         await act(async () => button('确认清理').props.onClick());
-        checkCount(events + settings);
+        checkCount(audit + onlyEvents);
         await act(async () => view.root.findByType(HistoryCleanupDialog).props.onClose());
         await act(async () => button('返回').props.onClick());
       }
@@ -542,6 +551,9 @@ describe('SecurityCenter', () => {
       await act(async () => tab('security-tab-events').props.onClick());
       await act(async () => tab('security-days-30').props.onClick());
       expect(tab('security-tab-events').props['aria-selected']).toBe(true);
+      const kinds = view.root.findByType('form').findByType(Select).props.options;
+      expect(kinds).toContainEqual(expect.objectContaining({ value: 'access' }));
+      expect(kinds).not.toContainEqual(expect.objectContaining({ value: 'request_error' }));
       expect(tab('security-days-30').props['aria-selected']).toBe(true);
       const tableRows = () => view.root.findByType('tbody').findAllByType('tr');
       expect(tableRows()).toHaveLength(10);

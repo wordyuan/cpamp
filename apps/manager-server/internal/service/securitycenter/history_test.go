@@ -8,6 +8,55 @@ import (
 	"time"
 )
 
+// 普通管理请求只进入审计。清理审计可回收普通记录，但高风险操作和管理拒绝仍须留在安全事件。
+func TestManagementHistoryScopes(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Now().Unix() - 2*86400
+	for _, row := range []struct {
+		kind   string
+		status int
+		risk   bool
+	}{
+		{"access", 200, false}, {"change", 200, false}, {"request_error", 502, false},
+		{"auth", 401, false}, {"denied", 403, false}, {"access", 200, true}, {"change", 200, true},
+	} {
+		if _, err := s.db.Exec(insertEvent, at, "CPA", row.kind, "203.0.113.9", "GET", "/test", row.status, row.risk, 0, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for scope, want := range map[string]int64{"events": 4, "audit": 7, "both": 7} {
+		if p, err := s.PreviewHistory(ctx, scope); err != nil || p.Count != want {
+			t.Fatal(scope, p, err)
+		}
+	}
+	p, err := s.PreviewHistory(ctx, "audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearHistory(ctx, p, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.pruneCleared(ctx); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	q := url.Values{"tab": {"overview"}, "days": {"7"}}
+	if d, err := s.Board(ctx, q); err != nil || d.Total != 4 || d.High != 2 || d.Failures != 1 || d.Denied != 1 {
+		t.Fatal(d, err)
+	}
+	q.Set("tab", "events")
+	for _, kind := range []string{"access", "change"} {
+		q.Set("kind", kind)
+		if d, err := s.Board(ctx, q); err != nil || d.Total != 1 || !d.Events[0].Risk {
+			t.Fatal(kind, d, err)
+		}
+	}
+}
+
 // 单独清理不影响另一张列表。两张都清理后仍保留预览后的写入、封禁历史和采集进度。
 func TestHistoryCleanup(t *testing.T) {
 	ctx := context.Background()
@@ -32,7 +81,7 @@ func TestHistoryCleanup(t *testing.T) {
 	if _, err = s.db.Exec("UPDATE events SET ip='1.1.1.1' WHERE kind='unban'"); err != nil {
 		t.Fatal(err)
 	}
-	read := Event{At: now, Source: "CPA", IP: "8.8.4.4", Kind: "access", Method: "GET", Path: "/v0/management/auth-files", Status: 200}
+	read := Event{At: now, Source: "CPA", IP: "8.8.4.4", Kind: "access", Method: "GET", Path: "/v0/management/auth-files", Status: 200, Risk: true}
 	scan := Event{At: now - 2*86400, Source: "CPA", IP: "8.8.4.4", Kind: "scan", Path: "/.env", Status: 404}
 	if err = s.record(ctx, s.cfg.Load(), []Event{read, scan}, "cursor", "offset", false); err != nil {
 		t.Fatal(err)
