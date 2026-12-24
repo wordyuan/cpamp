@@ -11,8 +11,11 @@ import (
 	"time"
 )
 
-const Repository = "https://github.com/seakee/CPA-Manager-Plus"
-const IndexURL = "https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/update-channel/update-index.json"
+const Repository = "https://github.com/cpamp-hq/cpamp"
+const legacyRepository = "https://github.com/seakee/CPA-Manager-Plus"
+const IndexURL = "https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index.json"
+
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 type Target struct {
 	Version string `json:"version"`
@@ -110,17 +113,28 @@ func (idx Index) Validate() error {
 	}
 	return nil
 }
+
+// 仓库迁移前的已发布元数据仍使用旧地址，只接受这两个上游路径。
 func safeLink(raw string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host == "github.com" && u.User == nil && !strings.Contains(u.Path, `\`) && strings.HasPrefix(path.Clean(u.Path), "/seakee/CPA-Manager-Plus/")
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || strings.Contains(u.Path, `\`) {
+		return false
+	}
+	clean := path.Clean(u.Path)
+	return strings.HasPrefix(clean, "/cpamp-hq/cpamp/") || strings.HasPrefix(clean, "/seakee/CPA-Manager-Plus/")
 }
+
+// Validate 兼容迁移前后的上游发行说明地址，保留版本、发行包和迁移策略校验。
 func (info ReleaseInfo) Validate(tag string) error {
 	v, err := ParseVersion(tag)
-	if err != nil || v.Stage == "" || !strings.HasPrefix(tag, "v") || strings.Contains(tag, "+") || info.SchemaVersion != 1 || info.Release.Version != tag || info.Release.Stage != v.Stage || !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(info.Release.SourceCommit) {
+	if err != nil || v.Stage == "" || !strings.HasPrefix(tag, "v") || strings.Contains(tag, "+") || info.SchemaVersion != 1 || info.Release.Version != tag || info.Release.Stage != v.Stage || !commitPattern.MatchString(info.Release.SourceCommit) {
 		return errors.New("invalid release identity")
 	}
 	for _, lang := range []string{"zh", "en"} {
-		if strings.TrimSpace(info.Content.Summary[lang]) == "" || len(info.Content.Summary[lang]) > 4096 || info.Content.Notes[lang] != Repository+"/blob/"+tag+"/docs/release-notes/"+tag+"-"+lang+".md" {
+		notePath := "/blob/" + tag + "/docs/release-notes/" + tag + "-" + lang + ".md"
+		note := info.Content.Notes[lang]
+		if strings.TrimSpace(info.Content.Summary[lang]) == "" || len(info.Content.Summary[lang]) > 4096 ||
+			(note != Repository+notePath && note != legacyRepository+notePath) {
 			return errors.New("invalid release content")
 		}
 	}

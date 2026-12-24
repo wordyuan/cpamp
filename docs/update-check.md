@@ -1,10 +1,15 @@
 # 更新检查与一次性通知
 
-Manager Server 负责检查 CPAMP 更新。面板读取服务端缓存；常规检查共享 60 秒全局冷却（normal checks share 60-second cooldown）；显式切换通道会强制执行一次立即检查（explicit channel changes force one immediate discovery）。后台首次延迟 5–59 秒，此后约每 6 小时检查一次；失败后退避 15–30 分钟。设置环境变量 `CPAMP_UPDATE_CHECK_ENABLED=false` 关闭后台检查，手动检查和切换通道仍可用。
+Manager Server 负责检查 CPAMP 更新。面板读取服务端缓存；同一更新源的常规检查共享 60 秒冷却（normal checks share 60-second cooldown）；显式切换通道会强制执行一次立即检查（explicit channel changes force one immediate discovery）。后台首次延迟 5–59 秒，此后约每 6 小时检查一次；失败后退避 15–30 分钟。设置环境变量 `CPAMP_UPDATE_CHECK_ENABLED=false` 关闭后台检查，手动检查和切换通道仍可用。
 
-Channel preference 为 auto、stable、rc、beta。auto 跟随服务端当前发行阶段，显式选择跨升级保存。未知构建不比较版本。当前版本高于通道目标时不推荐降级。跨大版本或要求迁移的更新展示指引，不提供直接替换镜像建议。V1 不自动安装，不覆盖并行维护线通知。
+在「系统信息 → 软件更新 → 更新设置」中选择更新通道。`auto` 跟随当前版本，带 `+wy.N` 的个性化镜像默认检查个性化版，上游版本按对应发行阶段检查。显式选择在升级后保留。
 
-更新状态保存到现有 SQLite settings，不修改 usage 历史。正常运行下，同一精确 tag 的元数据只成功下载一次；下载成功到持久化之间崩溃可能重复。备份恢复、数据目录复制和重建会影响去重口径。
+- 个性化版（`fork`）读取 `ghcr.io/wordyuan/cpamp:latest` 的公开镜像元数据，按上游版本、构建号和重试次数比较。应用版本 `v1.14.14+wy.10` 对应 Docker 标签 `v1.14.14-wy.10`。仅推送源码不会触发更新提醒，需手动发布并更新 `latest`。
+- 上游正式版、RC 和 Beta（`stable`、`rc`、`beta`）读取 `cpamp-hq/cpamp` 的更新索引。两种来源独立缓存，每次只检查选中的来源。
+
+切换通道仅调整检查和提醒。更换为上游镜像前，先按[回退步骤](../README_CN.md#客户端-ip-筛选与回退)备份并清理客户端 IP 索引。未知构建不比较版本。当前版本高于通道目标时不推荐降级。跨大版本或要求迁移的更新展示指引，不提供直接替换镜像建议。V1 不自动安装，不覆盖并行维护线通知。
+
+更新状态保存到现有 SQLite settings，不修改 usage 历史。正常运行下，上游同一精确 tag 的发行信息只成功下载一次；下载成功到持久化之间崩溃可能重复。备份恢复、数据目录复制和重建会影响去重口径。
 
 ## 一次性通知
 
@@ -14,7 +19,7 @@ Channel preference 为 auto、stable、rc、beta。auto 跟随服务端当前发
 
 ## 面板入口
 
-Dashboard 版本卡片保留当前版本和「有更新」入口，当前版本仍链接到对应 Release。点击更新标记或通知正文进入「系统信息 → 软件更新」（`#/system/updates`）；系统信息页也提供常驻入口。
+Dashboard 版本卡片保留当前版本和「有更新」入口，个性化版链接到 GHCR 镜像页面，上游版本链接到对应 Release。点击更新标记或通知正文进入「系统信息 → 软件更新」（`#/system/updates`）；系统信息页也提供常驻入口。
 
 软件更新页集中展示目标版本、摘要、最近成功检查时间和手动检查按钮。部署步骤与通道设置默认收起，迁移要求和最低 CPA 版本直接展示。Docker 镜像可复制精确版本，原生部署链接到对应版本的安装包。检查失败或缓存过期时会明确标记已有信息，不显示「已是最新」。
 
@@ -48,7 +53,7 @@ Dashboard 版本卡片保留当前版本和「有更新」入口，当前版本�
 
 ## Channel Index
 
-固定地址：`https://raw.githubusercontent.com/seakee/CPA-Manager-Plus/update-channel/update-index.json`。
+上游索引位于 `https://raw.githubusercontent.com/cpamp-hq/cpamp/update-channel/update-index.json`。
 
 正常发布与 recovery 在发布成功后调用同一流程：校验不可变 Release、资产集合和摘要、源提交以及精确版本镜像；推进 Docker latest/preview/major.minor 和 GitHub Latest；最后原子提交 Index、候选缓存、撤回列表与安装器使用的 stable-version.txt。
 

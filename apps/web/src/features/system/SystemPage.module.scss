@@ -1,4 +1,5 @@
 .container {
+  container: system-page / inline-size;
   width: 100%;
 }
 
@@ -151,8 +152,16 @@
 
 .quickLinks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: $spacing-md;
+
+  @container system-page (max-width: 1160px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  @container system-page (max-width: 580px) {
+    grid-template-columns: 1fr;
+  }
 }
 
 .linkCard {

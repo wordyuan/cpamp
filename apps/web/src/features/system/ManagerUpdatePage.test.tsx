@@ -105,7 +105,7 @@ describe('ManagerUpdatePage', () => {
       (node) => node.type === 'a' && text(node).includes('manager_updates.native_download')
     );
     expect(download.props.href).toBe(
-      'https://github.com/seakee/CPA-Manager-Plus/releases/tag/v1.12.11'
+      'https://github.com/cpamp-hq/cpamp/releases/tag/v1.12.11'
     );
     expect(renderer!.root.findByProps({ role: 'tabpanel' }).props['aria-labelledby']).toBe(
       'manager-deployment-native'
@@ -193,6 +193,53 @@ describe('ManagerUpdatePage', () => {
     expect(renderer!.root.findByType(Select).props.disabled).toBe(true);
   });
 
+  it('offers the fork and upstream channels and copies the exact Docker-only tag', async () => {
+    const target = release('v1.14.14+wy.10');
+    target.release.stage = 'fork';
+    target.distribution = {
+      docker: { image: 'ghcr.io/wordyuan/cpamp', version_tag: 'v1.14.14-wy.10' },
+      native: { assets: [] },
+    };
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      current_version: 'v1.14.14+wy.9',
+      channel: 'fork',
+      target,
+    };
+    await renderPage();
+    const select = renderer!.root.findByType(Select);
+    expect(select.props.options.map((item: { value: string }) => item.value)).toEqual([
+      'auto', 'fork', 'stable', 'rc', 'beta',
+    ]);
+    await act(async () => {
+      select.props.onChange('fork');
+      button('manager_updates.show_steps').props.onClick();
+    });
+    expect(mocks.updates.setChannel).toHaveBeenCalledWith('fork');
+    expect(text(renderer!.root.findByType('h2'))).toContain('manager_updates.fork');
+    expect(text(renderer!.root)).toContain('manager_updates.image_page');
+    expect(text(renderer!.root)).not.toContain('manager_updates.upstream_warning');
+    expect(text(steps())).not.toContain('manager_updates.native');
+    await act(async () => {
+      button('manager_updates.copy_image').props.onClick();
+    });
+    expect(mocks.copy).toHaveBeenCalledWith('ghcr.io/wordyuan/cpamp:v1.14.14-wy.10');
+  });
+
+  it('links the index cleanup instructions when checking upstream from the fork', async () => {
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      current_version: 'v1.14.14+wy.7',
+      channel_preference: 'stable',
+      state: 'up_to_date',
+      target: undefined,
+    };
+    await renderPage();
+    const note = renderer!.root.findByProps({ role: 'note' });
+    expect(text(note)).toContain('manager_updates.upstream_warning');
+    expect(note.findByType('a').props.href).toContain('/wordyuan/cpamp/blob/ip-stats/README_CN.md');
+  });
+
   it('resets open instructions when the channel target changes', async () => {
     await renderPage();
     await act(async () => {
@@ -209,6 +256,7 @@ describe('ManagerUpdatePage', () => {
     mocks.updates.status = {
       ...mocks.updates.status!,
       state: 'never_checked',
+      stale: true,
       target: undefined,
       last_success_at: '0001-01-01T00:00:00Z',
     };

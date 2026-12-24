@@ -1109,6 +1109,17 @@ describe('page refresh interactions', () => {
     }
   );
 
+  it('links to both Manager sources alongside the CPA repository and docs', async () => {
+    await mount(<SystemPage />);
+    const links = renderer.root.findAllByType('a').filter((node) => node.props.target === '_blank');
+    expect(links.map((node) => node.props.href)).toEqual([
+      'https://github.com/router-for-me/CLIProxyAPI',
+      'https://github.com/cpamp-hq/cpamp',
+      'https://github.com/wordyuan/cpamp/tree/ip-stats',
+      'https://cpamp-docs.seakee.dev/',
+    ]);
+  });
+
   it('retains system models and database status through refresh failure', async () => {
     await mount(<SystemPage />);
     expect(text(renderer.root)).toContain('gpt-retained');

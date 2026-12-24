@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -19,12 +20,19 @@ type Store interface {
 	ClaimUpdateNotification(context.Context, string) (bool, error)
 	DismissUpdateNotification(context.Context, string) error
 }
+
+// 两个更新源独立记录检查结果，防止沿用另一个源的成功时间和冷却时间。
+type checkHistory struct {
+	LastAttempt time.Time `json:"last_attempt_at"`
+	LastSuccess time.Time `json:"last_success_at"`
+	LastError   string    `json:"last_error,omitempty"`
+}
+
 type State struct {
+	checkHistory
 	SchemaVersion int                    `json:"schema_version"`
 	Preference    string                 `json:"channel_preference"`
-	LastAttempt   time.Time              `json:"last_attempt_at"`
-	LastSuccess   time.Time              `json:"last_success_at"`
-	LastError     string                 `json:"last_error,omitempty"`
+	Fork          forkState              `json:"fork"`
 	Index         *Index                 `json:"index,omitempty"`
 	Releases      map[string]ReleaseInfo `json:"releases"`
 }
@@ -66,6 +74,8 @@ func New(store Store, current, commit string, automatic bool) *Service {
 			return nil
 		}}}
 }
+
+// 加载旧版上游状态及本分支隔离的 GHCR 记录。
 func (s *Service) load(ctx context.Context) error {
 	if s.loaded {
 		return nil
@@ -79,8 +89,12 @@ func (s *Service) load(ctx context.Context) error {
 		if err = json.Unmarshal(data, &st); err != nil {
 			return errors.New("invalid persisted update state")
 		}
-		if st.SchemaVersion != 1 || !validPreference(st.Preference) || st.Releases == nil {
+		if st.SchemaVersion != 1 || !ValidPreference(st.Preference) || st.Releases == nil {
 			return errors.New("unsupported persisted update state")
+		}
+		// 个性化版缓存只存镜像身份，失效时不影响上游通道。
+		if st.Fork.Image != nil && !st.Fork.Image.valid() {
+			st.Fork = forkState{Selected: st.Fork.Selected}
 		}
 		if st.Index != nil {
 			if err = st.Index.Validate(); err != nil {
@@ -105,10 +119,27 @@ func (s *Service) save(ctx context.Context) error {
 	s.persistenceFailed = err != nil
 	return err
 }
-func validPreference(p string) bool { return p == "auto" || p == "stable" || p == "rc" || p == "beta" }
+
+// ValidPreference 在接口和持久化边界共用允许的通道列表。
+func ValidPreference(p string) bool {
+	return p == "auto" || p == "fork" || p == "stable" || p == "rc" || p == "beta"
+}
+
+// 显式选择个性化版时保留旧版可读取的 channel_preference，便于切回上游镜像。
+func (s *Service) preference() string {
+	if s.state.Fork.Selected {
+		return "fork"
+	}
+	return s.state.Preference
+}
+
+// 自动模式跟随当前镜像，手动选择的上游阶段不受个性化版本号影响。
 func (s *Service) channel() string {
-	if s.state.Preference != "auto" {
-		return s.state.Preference
+	if pref := s.preference(); pref != "auto" {
+		return pref
+	}
+	if forkVersionPattern.MatchString(s.current) {
+		return "fork"
 	}
 	v, err := ParseVersion(s.current)
 	if err != nil || v.Stage == "" {
@@ -116,15 +147,34 @@ func (s *Service) channel() string {
 	}
 	return v.Stage
 }
+
+// 根据当前生效的更新源隔离检查记录，沿用原有上游缓存格式。
+func (s *Service) history() *checkHistory {
+	if s.channel() == "fork" {
+		return &s.state.Fork.checkHistory
+	}
+	return &s.state.checkHistory
+}
+
+// 只展示所选更新源的候选版本，个性化版单独比较构建号。
 func (s *Service) snapshot() Status {
-	out := Status{CurrentVersion: s.current, SourceCommit: s.commit, ChannelPreference: s.state.Preference, Channel: s.channel(), Automatic: s.automatic, State: "never_checked", LastSuccess: s.state.LastSuccess, LastError: s.state.LastError, Stale: s.state.LastSuccess.IsZero() || s.now().Sub(s.state.LastSuccess) > 7*time.Hour}
+	h := s.history()
+	out := Status{
+		CurrentVersion: s.current, SourceCommit: s.commit, ChannelPreference: s.preference(),
+		Channel: s.channel(), Automatic: s.automatic, State: "never_checked",
+		LastSuccess: h.LastSuccess, LastError: h.LastError,
+		Stale: h.LastSuccess.IsZero() || s.now().Sub(h.LastSuccess) > 7*time.Hour,
+	}
 	if s.persistenceFailed {
 		out.LastError = "update state persistence failed"
 	}
-	cur, err := ParseVersion(s.current)
+	cur, err := runningVersion(s.current)
 	if err != nil || cur.Stage == "" {
 		out.State = "unknown_version"
 		return out
+	}
+	if out.Channel == "fork" {
+		return s.forkSnapshot(out, cur)
 	}
 	if s.state.Index == nil {
 		return out
@@ -143,6 +193,10 @@ func (s *Service) snapshot() Status {
 	info, ok := s.state.Releases[target.Version]
 	if !ok {
 		return out
+	}
+	// 仅将展示给用户的旧升级指南指向迁移后的仓库，保留缓存内的原始发行信息。
+	if suffix, ok := strings.CutPrefix(info.Update.UpgradeGuideURL, legacyRepository+"/"); ok {
+		info.Update.UpgradeGuideURL = Repository + "/" + suffix
 	}
 	out.Target = &info
 	if cmp == 0 {
@@ -173,8 +227,10 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	return s.snapshot(), nil
 }
+
+// SetChannel 先持久化订阅选择，再立即检查对应来源。
 func (s *Service) SetChannel(ctx context.Context, p string) (Status, error) {
-	if !validPreference(p) {
+	if !ValidPreference(p) {
 		return Status{}, errors.New("invalid channel")
 	}
 	s.mu.Lock()
@@ -182,21 +238,32 @@ func (s *Service) SetChannel(ctx context.Context, p string) (Status, error) {
 	if err := s.load(ctx); err != nil {
 		return Status{}, err
 	}
-	old := s.state.Preference
+	old, selected := s.state.Preference, s.state.Fork.Selected
+	s.state.Fork.Selected = p == "fork"
+	if s.state.Fork.Selected {
+		p = "auto"
+	}
 	s.state.Preference = p
 	if err := s.save(ctx); err != nil {
-		s.state.Preference = old
+		s.state.Preference, s.state.Fork.Selected = old, selected
 		return Status{}, err
 	}
 	return s.checkLocked(ctx, true)
 }
+
+// 上游索引及发行信息使用 GitHub 的 JSON 接口。
 func (s *Service) fetch(ctx context.Context, raw string, dst any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	res, err := s.client.Do(req)
+	return fetchJSON(s.client, req, dst)
+}
+
+// 两个来源共享响应大小限制与单一 JSON 文档校验，重定向策略由各自的客户端控制。
+func fetchJSON(client *http.Client, req *http.Request, dst any) error {
+	res, err := client.Do(req)
 	if err != nil {
 		return errors.New("update network request failed")
 	}
@@ -221,7 +288,7 @@ func (s *Service) fetch(ctx context.Context, raw string, dst any) error {
 	return nil
 }
 
-// The mutex serializes discovery/download/persistence. Normal checks share a 60-second
+// The mutex serializes discovery/download/persistence. Normal checks for each source share a 60-second
 // cooldown; channel changes force an immediate check. Failed persistence retains downloaded data in memory.
 func (s *Service) Check(ctx context.Context) (Status, error) {
 	s.mu.Lock()
@@ -232,9 +299,11 @@ func (s *Service) Check(ctx context.Context) (Status, error) {
 	return s.checkLocked(ctx, false)
 }
 
+// 冷却时间和失败记录只对本次检查的来源生效。
 func (s *Service) checkLocked(ctx context.Context, force bool) (Status, error) {
+	h := s.history()
 	now := s.now()
-	if !force && !s.state.LastAttempt.IsZero() && now.Sub(s.state.LastAttempt) < time.Minute {
+	if !force && !h.LastAttempt.IsZero() && now.Sub(h.LastAttempt) < time.Minute {
 		if s.persistenceFailed {
 			if err := s.save(ctx); err != nil {
 				return s.snapshot(), err
@@ -242,23 +311,28 @@ func (s *Service) checkLocked(ctx context.Context, force bool) (Status, error) {
 		}
 		return s.snapshot(), nil
 	}
-	s.state.LastAttempt = now
+	h.LastAttempt = now
 	err := s.discover(ctx)
 	if err != nil {
-		s.state.LastError = err.Error()
+		h.LastError = err.Error()
 	} else {
-		s.state.LastSuccess = s.now()
-		s.state.LastError = ""
+		h.LastSuccess = s.now()
+		h.LastError = ""
 	}
 	if e := s.save(ctx); e != nil {
 		return s.snapshot(), e
 	}
 	return s.snapshot(), nil
 }
+
+// 按生效通道访问唯一来源，检查失败时禁止回落到另一来源。
 func (s *Service) discover(ctx context.Context) error {
-	cur, err := ParseVersion(s.current)
+	cur, err := runningVersion(s.current)
 	if err != nil || cur.Stage == "" {
 		return errors.New("unknown running version")
+	}
+	if s.channel() == "fork" {
+		return s.discoverFork(ctx)
 	}
 	var idx Index
 	if err = s.fetch(ctx, s.indexURL, &idx); err != nil {

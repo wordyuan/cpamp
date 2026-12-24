@@ -15,13 +15,20 @@ import {
   IconRefreshCw,
 } from '@/components/ui/icons';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
-import { buildDashboardVersionReleaseURL } from '@/features/dashboard/versionReleaseLinks';
+import {
+  buildDashboardVersionReleaseURL,
+  forkRepositoryURL,
+  isForkVersion,
+} from '@/features/dashboard/versionReleaseLinks';
 import { copyToClipboard } from '@/utils/clipboard';
 import { formatDateTime } from '@/utils/format';
 import { useManagerUpdates } from './ManagerUpdates';
 import type { ReleaseInfo, UpdateChannel, UpdateStatus } from './managerUpdateApi';
 import styles from './ManagerUpdatePage.module.scss';
 
+const channels = ['fork', 'stable', 'rc', 'beta'] as const;
+
+// 个性化版仅提供 Docker 镜像，上游发行版还支持原生安装包。
 function ReleaseDetails({
   info,
   action,
@@ -35,6 +42,7 @@ function ReleaseDetails({
   const [stepsOpen, setStepsOpen] = useState(false);
   const [deployment, setDeployment] = useState<'docker' | 'native'>('docker');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'copy_failed'>('idle');
+  const fork = info.release.stage === 'fork';
   const direct = action === 'direct' && !info.update.migration_required && !info.update.breaking;
   const releaseUrl = buildDashboardVersionReleaseURL('manager', info.release.version);
   const image = info.distribution.docker.image + ':' + info.distribution.docker.version_tag;
@@ -92,7 +100,7 @@ function ReleaseDetails({
             target="_blank"
             rel="noopener noreferrer"
           >
-            {t('manager_updates.release_notes')}
+            {t(fork ? 'manager_updates.image_page' : 'manager_updates.release_notes')}
             <IconExternalLink size={14} aria-hidden="true" />
           </a>
         )}
@@ -107,18 +115,25 @@ function ReleaseDetails({
           <h3 id="manager-upgrade-title">
             {t('manager_updates.upgrade_to', { version: info.release.version })}
           </h3>
-          <SegmentedTabs
-            idBase="manager-deployment"
-            items={[
-              { id: 'docker', label: t('manager_updates.docker') },
-              { id: 'native', label: t('manager_updates.native') },
-            ]}
-            activeTab={deployment}
-            onChange={setDeployment}
-            ariaLabel={t('manager_updates.deployment')}
-            className={styles.deploymentTabs}
-          />
-          <div role="tabpanel" aria-labelledby={'manager-deployment-' + deployment}>
+          {fork ? (
+            <p className={styles.deploymentTabs}>{t('manager_updates.docker')}</p>
+          ) : (
+            <SegmentedTabs
+              idBase="manager-deployment"
+              items={[
+                { id: 'docker', label: t('manager_updates.docker') },
+                { id: 'native', label: t('manager_updates.native') },
+              ]}
+              activeTab={deployment}
+              onChange={setDeployment}
+              ariaLabel={t('manager_updates.deployment')}
+              className={styles.deploymentTabs}
+            />
+          )}
+          <div
+            role={fork ? undefined : 'tabpanel'}
+            aria-labelledby={fork ? undefined : 'manager-deployment-' + deployment}
+          >
             <ol className={styles.instructions}>
               <li>{t('manager_updates.backup_step')}</li>
               <li>
@@ -170,6 +185,7 @@ function ReleaseDetails({
   );
 }
 
+// 区分当前生效通道与保存的偏好，切换来源只改变检查和提醒。
 export function ManagerUpdatePage() {
   const { t, i18n } = useTranslation();
   const { status, available, busy, error, check, setChannel } = useManagerUpdates();
@@ -189,11 +205,10 @@ export function ManagerUpdatePage() {
       ? 'failed'
       : !status
         ? 'loading'
-        : stale
+        : stale && status.state !== 'never_checked' && status.state !== 'unknown_version'
           ? 'stale'
           : status.state;
-  const channel =
-    status && ['stable', 'rc', 'beta'].includes(status.channel) ? status.channel : 'auto';
+  const channel = channels.find((item) => item === status?.channel) ?? 'auto';
   const currentVersion = status?.current_version || t('dashboard.version_unknown');
   const currentRelease = buildDashboardVersionReleaseURL('manager', status?.current_version);
   const panelVersion = __APP_VERSION__ || t('dashboard.version_unknown');
@@ -203,10 +218,10 @@ export function ManagerUpdatePage() {
     checkedAt && Number.isFinite(checkedAt.getTime()) && checkedAt.getUTCFullYear() > 1
       ? formatDateTime(checkedAt, i18n.language)
       : '';
-  const channelOptions = (['auto', 'stable', 'rc', 'beta'] as const).map((value) => ({
+  const channelOptions = (['auto', ...channels] as const).map((value) => ({
     value,
     label:
-      value === 'auto'
+      value === 'auto' && status?.channel_preference === 'auto'
         ? t('manager_updates.auto_effective', { channel: t('manager_updates.' + channel) })
         : t('manager_updates.' + value),
   }));
@@ -258,7 +273,7 @@ export function ManagerUpdatePage() {
             </p>
             <h2 className={info ? styles.version : styles.stateTitle}>
               {info ? info.release.version : t('manager_updates.' + state)}
-              {info && ['stable', 'rc', 'beta'].includes(info.release.stage) && (
+              {info && channels.some((item) => item === info.release.stage) && (
                 <span className={styles.stage}>{t('manager_updates.' + info.release.stage)}</span>
               )}
             </h2>
@@ -280,6 +295,18 @@ export function ManagerUpdatePage() {
             )}
           </span>
         </div>
+        {available && isForkVersion(status?.current_version) && channel !== 'fork' && (
+          <p className={styles.warning} role="note">
+            {t('manager_updates.upstream_warning')}{' '}
+            <a
+              href={forkRepositoryURL + '/blob/ip-stats/README_CN.md#客户端-ip-筛选与回退'}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('manager_updates.rollback_guide')}
+            </a>
+          </p>
+        )}
         {info && (failed || stale) && (
           <p className={styles.warning} role="status">
             {t(failed ? 'manager_updates.failed' : 'manager_updates.stale')}

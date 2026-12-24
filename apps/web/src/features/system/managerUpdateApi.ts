@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { normalizeUsageServiceBase } from '@/services/api/usageService';
 
-export type UpdateChannel = 'auto' | 'stable' | 'rc' | 'beta';
+export type UpdateChannel = 'auto' | 'fork' | 'stable' | 'rc' | 'beta';
 export interface ReleaseInfo {
   schema_version: 1;
   release: { version: string; stage: string; source_commit: string };

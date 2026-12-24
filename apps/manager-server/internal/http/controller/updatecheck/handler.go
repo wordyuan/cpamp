@@ -8,10 +8,12 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/response"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/updatecheck"
 )
 
 type Handler struct{ App *app.Context }
 
+// Handle 仅接受更新服务支持的通道，客户端不能提交下载地址。
 func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	if !middleware.AuthorizePanel(w, r, h.App.AdminAuthService) {
 		return
@@ -40,7 +42,7 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid request", 400)
 			return
 		}
-		if input.Preference != "auto" && input.Preference != "stable" && input.Preference != "rc" && input.Preference != "beta" {
+		if !updatecheck.ValidPreference(input.Preference) {
 			http.Error(w, "invalid channel", 400)
 			return
 		}

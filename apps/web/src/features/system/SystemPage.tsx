@@ -10,6 +10,7 @@ import {
   IconCode,
   IconArrowUpFromLine,
 } from '@/components/ui/icons';
+import { forkRepositoryURL, upstreamRepositoryURL } from '@/features/dashboard/versionReleaseLinks';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import {
@@ -327,7 +328,7 @@ function SystemPageContent() {
             </a>
 
             <a
-              href="https://github.com/seakee/CPA-Manager-Plus"
+              href={upstreamRepositoryURL}
               target="_blank"
               rel="noopener noreferrer"
               className={styles.linkCard}
@@ -341,6 +342,24 @@ function SystemPageContent() {
                   <IconExternalLink size={14} />
                 </div>
                 <div className={styles.linkDesc}>{t('system_info.link_webui_repo_desc')}</div>
+              </div>
+            </a>
+
+            <a
+              href={forkRepositoryURL + '/tree/ip-stats'}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={styles.linkCard}
+            >
+              <div className={styles.linkIcon}>
+                <IconGithub size={22} />
+              </div>
+              <div className={styles.linkContent}>
+                <div className={styles.linkTitle}>
+                  {t('system_info.link_fork_repo')}
+                  <IconExternalLink size={14} />
+                </div>
+                <div className={styles.linkDesc}>wordyuan/cpamp · ip-stats</div>
               </div>
             </a>
 
