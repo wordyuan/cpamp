@@ -87,6 +87,9 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     'monitoring.this_call_usage': 'Usage',
     'monitoring.ttft_short': 'TTFT',
     'monitoring.model_mismatch': 'Model mismatch',
+    'monitoring.realtime_protocol_hint': 'Client → CPA {{client}}\nCPA → upstream {{upstream}}',
+    'monitoring.realtime_protocol_unknown': 'Unknown',
+    'monitoring.realtime_protocol_inferred': '{{protocol}} (inferred)',
     'monitoring.realtime_fast_badge': 'Fast',
     'monitoring.realtime_fast_badge_hint': 'Fast Mode hint',
     'monitoring.requested_model': 'Requested model',
@@ -390,7 +393,8 @@ describe('RealtimeEventsPanel', () => {
     expect(markup).toContain(styles.realtimeUsageTooltip);
     expect(markup).toContain('role="tooltip"');
     expect(markup).toContain('aria-describedby=');
-    expect(markup).not.toContain('HTTP');
+    expect(markup).not.toContain(styles.realtimeFailureTooltip);
+    expect(markup).toContain('<span data-protocol="HTTP">HTTP</span>');
   });
 
   it('keeps realtime request estimated cost at three decimal places', () => {
@@ -945,6 +949,52 @@ describe('RealtimeEventsPanel', () => {
       );
       expect(markup).not.toContain('realtimeModelMismatchBadge');
       expect(markup).not.toContain('Model mismatch');
+    });
+  });
+
+  describe('protocol badges', () => {
+    it('renders client then upstream below the model with a full-mode explanation', () => {
+      const markup = renderPanel(
+        baseRow({ executorType: 'CodexWebsocketsExecutor', isFast: true }),
+        { accountDisplayMode: 'full' }
+      );
+
+      expect(markup).toContain(
+        '<span data-protocol="HTTP">HTTP</span><span aria-hidden="true">→</span><span data-protocol="WS">WS</span>'
+      );
+      expect(markup).toContain(
+        'title="Client → CPA HTTP\nCPA → upstream WS (inferred)\nPOST /v1/chat/completions\nCodexWebsocketsExecutor"'
+      );
+      expect(markup).toMatch(/>Fast<.*data-protocol=/s);
+    });
+
+    it('keeps the protocol hint masked for an ambiguous upstream', () => {
+      const markup = renderPanel(baseRow({ executorType: 'CodexAutoExecutor', stream: true }));
+
+      expect(markup).toContain('aria-label="Client → CPA HTTP\nCPA → upstream Unknown"');
+      expect(markup).toContain(
+        '<span data-protocol="HTTP">HTTP</span><span aria-hidden="true">→</span><span data-protocol="unknown">?</span>'
+      );
+      expect(markup).not.toContain('CodexAutoExecutor');
+      expect(markup).not.toContain('/v1/chat/completions');
+    });
+
+    it('keeps the upstream protocol on the right when the client protocol is unknown', () => {
+      const markup = renderPanel(
+        baseRow({ endpoint: '', endpointMethod: '', endpointPath: '', executorType: 'CodexWebsocketsExecutor' })
+      );
+
+      expect(markup).toContain('title="Client → CPA Unknown\nCPA → upstream WS (inferred)"');
+      expect(markup).toContain(
+        '<span data-protocol="unknown">?</span><span aria-hidden="true">→</span><span data-protocol="WS">WS</span>'
+      );
+    });
+
+    it('omits the protocol line when neither leg can be identified', () => {
+      const markup = renderPanel(baseRow({ endpoint: '', endpointMethod: '', endpointPath: '' }));
+
+      expect(markup).not.toContain(styles.realtimeProtocolLine);
+      expect(markup).not.toContain('data-protocol=');
     });
   });
 

@@ -14,6 +14,37 @@ import { isKeyDisambiguatedLabel, isProviderLikeMonitoringLabel } from './source
 import { buildHourLabel, buildLocalDayKey } from './range';
 import type { MonitoringAuthMeta, MonitoringChannelMeta, MonitoringEventRow } from './types';
 
+const websocketRoutes = new Set(['/v1/responses', '/backend-api/codex/responses', '/v1/realtime']);
+const websocketExecutors = new Set(['codexwebsocketsexecutor', 'xaiwebsocketsexecutor']);
+const httpExecutors = new Set([
+  'codexexecutor',
+  'xaiexecutor',
+  'openaicompatexecutor',
+  'claudeexecutor',
+  'geminiexecutor',
+  'antigravityexecutor',
+]);
+
+// 入站按 CPA 路由识别，上游只按明确的执行器名称推断。无法确定的协议留空，避免将流式请求当作 WS。
+export const resolveRealtimeProtocols = (
+  row: Pick<MonitoringEventRow, 'endpointMethod' | 'endpointPath' | 'endpoint' | 'executorType'>
+) => {
+  const fallback = row.endpoint?.trim().match(/^(GET|POST)\s+(\/\S+)$/i);
+  const explicitMethod = row.endpointMethod?.trim();
+  const method = (explicitMethod && explicitMethod !== '-' ? explicitMethod : fallback?.[1])?.toUpperCase();
+  const path = (row.endpointPath?.startsWith('/') ? row.endpointPath : fallback?.[2] || '')
+    .split(/[?#]/, 1)[0];
+  const executor = row.executorType?.trim().toLowerCase() || '';
+  let client = '';
+  let upstream = '';
+  if (method === 'POST') client = 'HTTP';
+  if (method === 'GET' && websocketRoutes.has(path)) client = 'WS';
+  if (websocketExecutors.has(executor)) upstream = 'WS';
+  if (httpExecutors.has(executor)) upstream = 'HTTP';
+
+  return { client, upstream, endpoint: method && path ? method + ' ' + path : '' };
+};
+
 const toDurationMs = (value: unknown): number | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
   return value;

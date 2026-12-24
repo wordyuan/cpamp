@@ -35,7 +35,7 @@ import {
 } from './demoMode';
 import { installDemoInspectionState } from './DemoPage';
 import { buildUsageDetailsFromAnalyticsEvents } from '@/features/monitoring/model/analyticsAdapters';
-import { buildEventRows } from '@/features/monitoring/model/eventRows';
+import { buildEventRows, resolveRealtimeProtocols } from '@/features/monitoring/model/eventRows';
 import { buildRealtimeSourceDisplay } from '@/features/monitoring/realtimeSourceDisplay';
 
 const createMemoryStorage = () => {
@@ -623,6 +623,39 @@ describe('DemoPage', () => {
     expect(secondPage.events?.items.every((event) => !firstHashes.has(event.event_hash))).toBe(
       true
     );
+  });
+
+  it('shows both protocol directions and incomplete records on the first monitoring page', () => {
+    const page = getDemoMonitoringAnalytics({
+      from_ms: 0,
+      to_ms: Date.now(),
+      include: { events_page: { limit: 10 } },
+    });
+    const rows = buildEventRows(
+      buildUsageDetailsFromAnalyticsEvents(page.events?.items),
+      new Map(),
+      new Map(),
+      { byAuthIndex: new Map(), bySource: new Map(), byIdentityKey: new Map() },
+      new Map(),
+      {},
+      new Map()
+    );
+    const protocols = rows.map(resolveRealtimeProtocols);
+
+    expect(protocols.map(({ client, upstream }) => [client, upstream])).toEqual(
+      expect.arrayContaining([
+        ['HTTP', 'HTTP'],
+        ['HTTP', 'WS'],
+        ['WS', 'HTTP'],
+        ['WS', 'WS'],
+        ['HTTP', ''],
+        ['', 'HTTP'],
+        ['', ''],
+      ])
+    );
+    rows.forEach((row, index) => {
+      if (protocols[index].client === 'WS') expect(row.stream).toBe(true);
+    });
   });
 
   it('builds client IP rankings and model totals before paging demo requests', () => {

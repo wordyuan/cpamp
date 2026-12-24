@@ -19,6 +19,7 @@ import {
 } from '@/features/monitoring/components/MonitoringShared';
 import { MonitoringPanel } from '@/features/monitoring/components/MonitoringPanel';
 import { formatPercent } from '@/features/monitoring/components/accountOverviewPresentation';
+import { resolveRealtimeProtocols } from '@/features/monitoring/model/eventRows';
 import { buildRealtimeSourceDisplay } from '@/features/monitoring/realtimeSourceDisplay';
 import type { MonitoringEventRow } from '@/features/monitoring/hooks/useMonitoringData';
 import type { AccountDisplayMode } from '@/features/monitoring/accountOverviewState';
@@ -1183,6 +1184,20 @@ export function RealtimeEventsPanel({
               if (hasResponseModelMismatch) {
                 modelTooltipLines.push(t('monitoring.model_mismatch'));
               }
+              // 单侧未知时用问号保留方向，两侧都未知时隐藏。脱敏提示省略原始路径和执行器。
+              const { client, upstream, endpoint } = resolveRealtimeProtocols(row);
+              const protocolLabel = t('monitoring.realtime_protocol_hint', {
+                client: client || t('monitoring.realtime_protocol_unknown'),
+                upstream: upstream
+                  ? t('monitoring.realtime_protocol_inferred', { protocol: upstream })
+                  : t('monitoring.realtime_protocol_unknown'),
+              });
+              const protocolTitle =
+                accountDisplayMode === 'full'
+                  ? [protocolLabel, endpoint, formatReadableText(row.executorType)]
+                      .filter(Boolean)
+                      .join('\n')
+                  : protocolLabel;
               const reasoningEffort = formatOptionalText(row.reasoningEffort);
               const serviceTier = formatOptionalText(row.serviceTier);
               const requestServiceTier = formatOptionalText(row.requestServiceTier);
@@ -1253,6 +1268,18 @@ export function RealtimeEventsPanel({
                           </span>
                         ) : null}
                       </div>
+                      {client || upstream ? (
+                        <div
+                          className={styles.realtimeProtocolLine}
+                          role="img"
+                          aria-label={protocolLabel}
+                          title={protocolTitle}
+                        >
+                          <span data-protocol={client || 'unknown'}>{client || '?'}</span>
+                          <span aria-hidden="true">→</span>
+                          <span data-protocol={upstream || 'unknown'}>{upstream || '?'}</span>
+                        </div>
+                      ) : null}
                       {showResolvedModel ? (
                         <small className={`${styles.monoCell} ${styles.realtimeModelRoutedText}`}>
                           {`→ ${resolvedModel}`}

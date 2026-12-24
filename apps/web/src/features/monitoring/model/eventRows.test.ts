@@ -4,7 +4,7 @@ import type { MonitoringAuthMeta } from './types';
 import type { ModelPrice, UsageDetailWithEndpoint } from '@/utils/usage';
 import { buildSourceInfoMap } from '@/utils/sourceResolver';
 import { sha256Hex } from '@/utils/apiKeyHash';
-import { buildEventRows } from './eventRows';
+import { buildEventRows, resolveRealtimeProtocols } from './eventRows';
 
 const buildRows = (
   overrides: Partial<UsageDetailWithEndpoint> = {},
@@ -39,6 +39,44 @@ const buildRows = (
     modelPrices,
     new Map()
   );
+
+describe('resolveRealtimeProtocols', () => {
+  it.each([
+    ['POST', '/v1/responses', 'CodexWebsocketsExecutor', 'HTTP', 'WS'],
+    ['POST', '/v1/chat/completions', 'ClaudeExecutor', 'HTTP', 'HTTP'],
+    ['GET', '/v1/responses', 'CodexExecutor', 'WS', 'HTTP'],
+    ['GET', '/backend-api/codex/responses', 'XAIWebsocketsExecutor', 'WS', 'WS'],
+    ['GET', '/v1/realtime', 'CodexAutoExecutor', 'WS', ''],
+    ['GET', '/v1/models', 'codex', '', ''],
+    ['POST', '/v1/responses', '', 'HTTP', ''],
+    ['', '', 'XAIExecutor', '', 'HTTP'],
+  ])('identifies each leg independently for %s %s with %s', (method, path, executor, client, upstream) => {
+    const [row] = buildRows({
+      __endpoint: (method + ' ' + path).trim(),
+      __endpointMethod: method,
+      __endpointPath: path,
+      executor_type: executor,
+      stream: true,
+    });
+
+    expect(resolveRealtimeProtocols(row)).toMatchObject({ client, upstream });
+  });
+
+  it('reads a combined endpoint without exposing query parameters', () => {
+    const [row] = buildRows({
+      __endpoint: 'GET /v1/responses?token=secret',
+      __endpointMethod: '',
+      __endpointPath: '',
+      executor_type: ' codexwebsocketsexecutor ',
+    });
+
+    expect(resolveRealtimeProtocols(row)).toEqual({
+      client: 'WS',
+      upstream: 'WS',
+      endpoint: 'GET /v1/responses',
+    });
+  });
+});
 
 describe('buildEventRows', () => {
   it('preserves persisted account identity fields before display enrichment', () => {

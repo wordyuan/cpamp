@@ -1464,6 +1464,32 @@
   min-width: 0;
 }
 
+.realtimeProtocolLine {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  color: var(--monitor-muted);
+  font-size: 12px;
+  line-height: 14px;
+  cursor: help;
+
+  [data-protocol] {
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    background: color-mix(in srgb, currentColor 8%, var(--monitor-surface));
+    border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  }
+
+  [data-protocol='WS'] {
+    color: var(--data-violet-dark-2);
+    background: var(--data-violet-light-9);
+  }
+}
+
 .realtimeModelText {
   min-width: 0;
   max-width: 100%;

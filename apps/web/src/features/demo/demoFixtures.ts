@@ -3870,6 +3870,7 @@ const buildMonitoringAnalytics = (
     average_latency_ms: row.average_latency_ms,
   }));
 
+  // Demo 复用真实协议识别规则。省略 method 时默认 POST，空字符串模拟历史记录缺失请求方法。
   const eventProfiles = [
     {
       model: 'gpt-4.1-mini',
@@ -3882,7 +3883,7 @@ const buildMonitoringAnalytics = (
       source: 'gateway',
       sourceHash: 'src_openai_primary',
       endpoint: '/v1/chat/completions',
-      executor: 'dashboard',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'claude-sonnet-4-5',
@@ -3895,7 +3896,8 @@ const buildMonitoringAnalytics = (
       source: 'research',
       sourceHash: 'src_claude_team',
       endpoint: '/v1/messages',
-      executor: 'batch',
+      method: '',
+      executor: 'ClaudeExecutor',
     },
     {
       model: 'gemini-2.5-pro',
@@ -3908,7 +3910,7 @@ const buildMonitoringAnalytics = (
       source: 'gateway',
       sourceHash: 'src_gemini_prod',
       endpoint: '/v1beta/models/gemini-2.5-pro:generateContent',
-      executor: 'workflow',
+      executor: 'GeminiExecutor',
     },
     {
       model: 'gpt-4.1',
@@ -3921,7 +3923,8 @@ const buildMonitoringAnalytics = (
       source: 'team',
       sourceHash: 'src_codex_team',
       endpoint: '/v1/responses',
-      executor: 'interactive',
+      method: 'GET',
+      executor: 'CodexWebsocketsExecutor',
     },
     {
       model: 'gemini-2.5-flash',
@@ -3935,7 +3938,7 @@ const buildMonitoringAnalytics = (
       sourceHash: 'src_vertex_regional',
       endpoint:
         '/v1/projects/demo-vertex-regional/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent',
-      executor: 'worker',
+      executor: 'GeminiVertexExecutor',
     },
     {
       model: 'gpt-4.1-mini',
@@ -3947,8 +3950,8 @@ const buildMonitoringAnalytics = (
       provider: 'codex',
       source: 'automation',
       sourceHash: 'src_fallback_pool',
-      endpoint: '/v1/chat/completions',
-      executor: 'retry',
+      endpoint: '/v1/responses',
+      executor: 'CodexWebsocketsExecutor',
     },
     {
       model: 'gpt-4.1-mini',
@@ -3961,7 +3964,7 @@ const buildMonitoringAnalytics = (
       source: 'support',
       sourceHash: 'src_openai_support',
       endpoint: '/v1/chat/completions',
-      executor: 'ticket',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'claude-haiku-4-5',
@@ -3974,7 +3977,7 @@ const buildMonitoringAnalytics = (
       source: 'batch',
       sourceHash: 'src_claude_batch',
       endpoint: '/v1/messages',
-      executor: 'batch',
+      executor: 'ClaudeExecutor',
     },
     {
       model: 'gemini-2.5-flash',
@@ -3987,7 +3990,7 @@ const buildMonitoringAnalytics = (
       source: 'batch',
       sourceHash: 'src_gemini_batch',
       endpoint: '/v1beta/models/gemini-2.5-flash:generateContent',
-      executor: 'batch',
+      executor: 'GeminiExecutor',
     },
     {
       model: 'qwen-plus',
@@ -4000,7 +4003,7 @@ const buildMonitoringAnalytics = (
       source: 'coding',
       sourceHash: 'src_kimi_coding',
       endpoint: '/v1/chat/completions',
-      executor: 'coding',
+      executor: 'KimiExecutor',
     },
     {
       model: 'gemini-2.5-flash',
@@ -4013,7 +4016,7 @@ const buildMonitoringAnalytics = (
       source: 'builder',
       sourceHash: 'src_antigravity_builder',
       endpoint: '/v1/chat/completions',
-      executor: 'builder',
+      executor: 'AntigravityExecutor',
     },
     {
       model: 'gemini-2.5-flash',
@@ -4026,7 +4029,7 @@ const buildMonitoringAnalytics = (
       source: 'free-weekly',
       sourceHash: 'src_antigravity_free',
       endpoint: '/v1/chat/completions',
-      executor: 'builder',
+      executor: 'AntigravityExecutor',
     },
     {
       model: 'grok-4-fast',
@@ -4038,8 +4041,9 @@ const buildMonitoringAnalytics = (
       provider: 'xai',
       source: 'ops',
       sourceHash: 'src_xai_ops',
-      endpoint: '/v1/chat/completions',
-      executor: 'ops',
+      endpoint: '/v1/responses',
+      method: '',
+      executor: 'XAIWebsocketsExecutor',
     },
     {
       model: 'claude-sonnet-4-5',
@@ -4052,7 +4056,7 @@ const buildMonitoringAnalytics = (
       source: 'overage',
       sourceHash: 'src_claude_overage',
       endpoint: '/v1/messages',
-      executor: 'interactive',
+      executor: 'ClaudeExecutor',
     },
     {
       model: 'gemini-2.5-flash',
@@ -4065,7 +4069,7 @@ const buildMonitoringAnalytics = (
       source: 'daily-cap',
       sourceHash: 'src_antigravity_daily',
       endpoint: '/v1/chat/completions',
-      executor: 'builder',
+      executor: 'AntigravityExecutor',
     },
     {
       model: 'gemini-2.5-pro',
@@ -4078,7 +4082,7 @@ const buildMonitoringAnalytics = (
       source: 'month-end',
       sourceHash: 'src_antigravity_monthly',
       endpoint: '/v1/chat/completions',
-      executor: 'builder',
+      executor: 'AntigravityExecutor',
     },
     {
       model: 'claude-sonnet-4-5',
@@ -4091,7 +4095,7 @@ const buildMonitoringAnalytics = (
       source: 'matrix-stress',
       sourceHash: 'src_antigravity_matrix',
       endpoint: '/v1/chat/completions',
-      executor: 'builder',
+      executor: 'AntigravityExecutor',
     },
     {
       model: 'qwen-plus',
@@ -4104,7 +4108,7 @@ const buildMonitoringAnalytics = (
       source: 'explore',
       sourceHash: 'src_kimi_explore',
       endpoint: '/v1/chat/completions',
-      executor: 'coding',
+      executor: 'KimiExecutor',
     },
     {
       model: 'qwen-plus',
@@ -4117,7 +4121,7 @@ const buildMonitoringAnalytics = (
       source: 'daily-cap',
       sourceHash: 'src_kimi_daily_cap',
       endpoint: '/v1/chat/completions',
-      executor: 'coding',
+      executor: 'KimiExecutor',
     },
     {
       model: 'grok-4-fast',
@@ -4130,7 +4134,7 @@ const buildMonitoringAnalytics = (
       source: 'payg-buffer',
       sourceHash: 'src_xai_payg_buffer',
       endpoint: '/v1/chat/completions',
-      executor: 'ops',
+      executor: 'XAIExecutor',
     },
     {
       model: 'grok-4-fast',
@@ -4142,8 +4146,8 @@ const buildMonitoringAnalytics = (
       provider: 'xai',
       source: 'ops',
       sourceHash: 'src_xai_email_user',
-      endpoint: '/v1/chat/completions',
-      executor: 'ops',
+      endpoint: '/v1/responses',
+      executor: 'XAIWebsocketsExecutor',
     },
     {
       model: 'grok-4-fast',
@@ -4156,7 +4160,7 @@ const buildMonitoringAnalytics = (
       source: 'payg-cap',
       sourceHash: 'src_xai_payg_cap',
       endpoint: '/v1/chat/completions',
-      executor: 'ops',
+      executor: 'XAIExecutor',
     },
     {
       model: 'gpt-4.1-mini',
@@ -4169,7 +4173,7 @@ const buildMonitoringAnalytics = (
       source: 'team',
       sourceHash: 'src_codex_email_user',
       endpoint: '/v1/chat/completions',
-      executor: 'team',
+      executor: 'CodexExecutor',
     },
     {
       model: 'gpt-4.1',
@@ -4182,7 +4186,8 @@ const buildMonitoringAnalytics = (
       source: 'team',
       sourceHash: 'src_codex_pro_20x',
       endpoint: '/v1/responses',
-      executor: 'team',
+      method: 'GET',
+      executor: 'CodexExecutor',
     },
     {
       model: 'gpt-4.1-mini',
@@ -4195,7 +4200,7 @@ const buildMonitoringAnalytics = (
       source: 'k:sk-kuai-demo-key-1111aaaa',
       sourceHash: 'src_kuai_key_1',
       endpoint: '/v1/chat/completions',
-      executor: 'compat',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'gpt-4.1',
@@ -4208,7 +4213,7 @@ const buildMonitoringAnalytics = (
       source: 'k:sk-kuai-demo-key-2222bbbb',
       sourceHash: 'src_kuai_key_2',
       endpoint: '/v1/chat/completions',
-      executor: 'compat',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'gpt-4.1-mini',
@@ -4221,7 +4226,7 @@ const buildMonitoringAnalytics = (
       source: 'k:sk-anyrouter-demo-key',
       sourceHash: 'src_anyrouter_top',
       endpoint: '/v1/chat/completions',
-      executor: 'compat',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'deepseek-chat',
@@ -4234,7 +4239,7 @@ const buildMonitoringAnalytics = (
       source: 'ops',
       sourceHash: 'src_deepseek_ops',
       endpoint: '/v1/chat/completions',
-      executor: 'ops',
+      executor: 'OpenAICompatExecutor',
     },
     {
       model: 'gpt-4.1',
@@ -4247,7 +4252,8 @@ const buildMonitoringAnalytics = (
       source: 'design',
       sourceHash: 'src_codex_design',
       endpoint: '/v1/responses',
-      executor: 'interactive',
+      method: 'GET',
+      executor: 'CodexAutoExecutor',
     },
   ].filter((profile) => isDemoOAuthAccountProvider(profile.provider));
 
@@ -4270,7 +4276,7 @@ const buildMonitoringAnalytics = (
     auth_provider_snapshot: 'xai',
     resolved_model: 'grok-4.5-build-free',
     service_tier: 'standard',
-    executor_type: 'ops',
+    executor_type: 'XAIExecutor',
     input_tokens: 1_284,
     output_tokens: 0,
     cached_tokens: 0,
@@ -4336,9 +4342,10 @@ const buildMonitoringAnalytics = (
     event_hash: 'demo-event-xai-rate-limit-success',
     timestamp_ms: analyticsNow - 3 * minute,
     model: 'grok-4.5',
-    endpoint: '/v1/chat/completions',
+    endpoint: '/v1/responses',
     method: 'POST',
-    path: '/v1/chat/completions',
+    path: '/v1/responses',
+    stream: true,
     auth_index: 'xai-email-user-01',
     auth_file_snapshot: 'xai-email-user.json',
     source: 'ops',
@@ -4349,7 +4356,7 @@ const buildMonitoringAnalytics = (
     auth_provider_snapshot: 'xai',
     resolved_model: 'grok-4.5',
     service_tier: 'standard',
-    executor_type: 'ops',
+    executor_type: 'XAIWebsocketsExecutor',
     input_tokens: 1_176,
     output_tokens: 562,
     cached_tokens: 0,
@@ -4409,7 +4416,7 @@ const buildMonitoringAnalytics = (
     auth_label_snapshot: 'OpenAI Primary',
     auth_provider_snapshot: 'openai',
     service_tier: 'standard',
-    executor_type: 'dashboard',
+    executor_type: 'OpenAICompatExecutor',
     input_tokens: 1_420,
     output_tokens: 512,
     cached_tokens: 0,
@@ -4449,7 +4456,6 @@ const buildMonitoringAnalytics = (
       auth_provider_snapshot: 'deepseek',
       reasoning_effort: 'max',
       service_tier: 'standard',
-      executor_type: 'ops',
       input_tokens: 1_860,
       output_tokens: 624,
       cached_tokens: 0,
@@ -4470,7 +4476,7 @@ const buildMonitoringAnalytics = (
       requested_model: 'deepseek-chat(low)',
       resolved_model: 'deepseek-chat-202608',
       endpoint: '/v1/chat/completions',
-      method: 'POST',
+      method: '',
       path: '/v1/chat/completions',
       auth_index: 'kuai-auth-1',
       auth_file_snapshot: 'kuai-auth-1.json',
@@ -4482,7 +4488,6 @@ const buildMonitoringAnalytics = (
       auth_provider_snapshot: 'openai',
       reasoning_effort: 'low',
       service_tier: 'standard',
-      executor_type: 'compat',
       input_tokens: 1_240,
       output_tokens: 438,
       cached_tokens: 0,
@@ -4502,9 +4507,10 @@ const buildMonitoringAnalytics = (
       analytics_model: 'deepseek-chat(region-us)',
       requested_model: 'deepseek-chat(region-us)',
       resolved_model: 'deepseek-chat(region-us)',
-      endpoint: '/v1/chat/completions',
-      method: 'POST',
-      path: '/v1/chat/completions',
+      endpoint: '/v1/responses',
+      method: 'GET',
+      path: '/v1/responses',
+      stream: true,
       auth_index: 'anyrouter-auth-1',
       auth_file_snapshot: 'anyrouter-auth-1.json',
       source: 'k:sk-anyrouter-demo-key',
@@ -4514,7 +4520,7 @@ const buildMonitoringAnalytics = (
       auth_label_snapshot: 'anyrouter.top #1',
       auth_provider_snapshot: 'openai',
       service_tier: 'standard',
-      executor_type: 'compat',
+      executor_type: 'OpenAICompatExecutor',
       input_tokens: 980,
       output_tokens: 352,
       cached_tokens: 0,
@@ -4551,11 +4557,11 @@ const buildMonitoringAnalytics = (
           ? 'Demo Desktop/1.0 (Windows 11; x86_64) demo-client/1.2.0'
           : 'Demo CLI/2.1 (Linux; arm64)',
         generate: true,
-        stream: index % 3 !== 0,
+        stream: profile.method === 'GET' || index % 3 !== 0,
         timestamp_ms: timestampMs,
         model: profile.model,
         endpoint: profile.endpoint,
-        method: 'POST',
+        method: profile.method ?? 'POST',
         path: profile.endpoint,
         auth_index: profile.authIndex,
         auth_file_snapshot: profile.authFile,
