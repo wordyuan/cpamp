@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,8 @@ type Service struct {
 	resolve        func(context.Context) (model.Setup, bool, error)
 	regions        *ipregion.Manager
 	epoch          int64
+	hiddenResets   map[[2]string]int64
+	resetCleanup   int64
 }
 
 // 达到软上限时为设置、封禁与解禁审计预留空间，保留期内不主动删除事件。
@@ -68,10 +71,18 @@ CREATE TABLE IF NOT EXISTS pending_auto(
  ip TEXT PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL,
  due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS sc_due ON pending_auto(due);
+-- 每个 IP 只派发一次。不同来源的认证窗口随待办一起持久化、清理。
+CREATE TABLE IF NOT EXISTS pending_auth(
+ ip TEXT NOT NULL, source TEXT NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL,
+ PRIMARY KEY(ip,source));
+CREATE TRIGGER IF NOT EXISTS sc_clear_auth AFTER DELETE ON pending_auto WHEN OLD.kind='auth'
+BEGIN DELETE FROM pending_auth WHERE ip=OLD.ip; END;
+CREATE TRIGGER IF NOT EXISTS sc_replace_auth AFTER UPDATE OF kind ON pending_auto WHEN OLD.kind='auth' AND NEW.kind!='auth'
+BEGIN DELETE FROM pending_auth WHERE ip=OLD.ip; END;
 CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
  ip TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, risk INTEGER NOT NULL,
- live INTEGER NOT NULL, peer TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '');
+ live INTEGER NOT NULL, peer TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', operation TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS sc_manual_actions ON events(ip,id DESC) WHERE kind IN ('ban','unban');
 CREATE INDEX IF NOT EXISTS sc_time ON events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS sc_released ON events(ip,at DESC) WHERE kind='unban';
@@ -100,28 +111,22 @@ func Open(dir string, resolve func(context.Context) (model.Setup, bool, error), 
 		db.Close()
 		return nil, err
 	}
-	// 为已有安全库补齐原因字段，旧记录保留空值，不改动用量库。
-	var hasReason bool
-	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name='reason')").Scan(&hasReason)
-	if err == nil && !hasReason {
-		_, err = db.Exec("ALTER TABLE events ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+	// 旧记录没有精确操作，保留空值，不用已归类的路径反推历史行为。
+	for _, column := range []string{"reason", "operation"} {
+		var present bool
+		err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name=?)", column).Scan(&present)
+		if err == nil && !present {
+			_, err = db.Exec("ALTER TABLE events ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''")
+		}
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
+	c, err := loadConfig(db)
 	if err != nil {
 		db.Close()
 		return nil, err
-	}
-	c := defaults()
-	var raw string
-	err = db.QueryRow("SELECT v FROM state WHERE k='config'").Scan(&raw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		db.Close()
-		return nil, err
-	}
-	if err == nil {
-		if json.Unmarshal([]byte(raw), &c) != nil || c.validate() != nil {
-			db.Close()
-			return nil, errors.New("invalid security configuration")
-		}
 	}
 	s := &Service{db: db, resolve: resolve, regions: regions, root: os.Getenv("CPAMP_SECURITY_LOG_ROOT"),
 		socket: os.Getenv("CPAMP_SECURITY_SOCKET"), health: map[string]Health{}, wake: make(chan struct{}, 1), stopFile: filepath.Join(dir, "security-center.stop"), overviews: make(map[int64]*overviewEntry), inbox: make(chan pending, 2048), epoch: time.Now().UnixNano()}
@@ -137,6 +142,72 @@ func Open(dir string, resolve func(context.Context) (model.Setup, bool, error), 
 	}
 	s.cfg.Store(&c)
 	return s, nil
+}
+
+// 旧代理来源和宽泛的模型 401 规则失效时，同事务清理对应任务，保留历史与其他规则。
+func loadConfig(db *sql.DB) (Config, error) {
+	var raw string
+	err := db.QueryRow("SELECT v FROM state WHERE k='config'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return defaults(), nil
+	}
+	if err != nil {
+		return Config{}, err
+	}
+	var c Config
+	if json.Unmarshal([]byte(raw), &c) != nil {
+		return Config{}, errors.New("invalid security configuration")
+	}
+	var removed []string
+	kept := c.Sources[:0]
+	for _, src := range c.Sources {
+		if src.Kind == "npm" {
+			removed = append(removed, src.Name)
+		} else {
+			kept = append(kept, src)
+		}
+	}
+	c.Sources = kept
+	retiredModel := false
+	for i, rule := range c.Rules {
+		if rule.Kind == "model" {
+			// 旧任务没有请求路径，无法证明只来自模型列表。新规则需重新确认后开启。
+			retiredModel = true
+			c.Rules[i] = modelListRule
+			if rule.Count != 30 || rule.Seconds != 300 {
+				c.Rules[i].Count, c.Rules[i].Seconds = rule.Count, rule.Seconds
+			}
+		}
+	}
+	if c.validate() != nil {
+		return Config{}, errors.New("invalid security configuration")
+	}
+	if len(removed) == 0 && !retiredModel {
+		return c, nil
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return Config{}, err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return Config{}, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE state SET v=? WHERE k='config'", string(data)); err != nil {
+		return Config{}, err
+	}
+	if retiredModel {
+		if _, err = tx.Exec("DELETE FROM pending_auto WHERE kind='model'"); err != nil {
+			return Config{}, err
+		}
+	}
+	for _, name := range removed {
+		if _, err = tx.Exec("DELETE FROM pending_auto WHERE source=?", name); err != nil {
+			return Config{}, err
+		}
+	}
+	return c, tx.Commit()
 }
 
 // Close 在后台采集结束后释放安全库。
@@ -174,11 +245,12 @@ func (s *Service) halt() {
 	}
 }
 
-// 调用方持有 actions，配置及规则窗口与旧任务同步切换。
+// 调用方持有 actions。复制审计选项，单独调整记录项不撤销已排队的防护任务。
 func (s *Service) save(ctx context.Context, c Config, peer string) error {
 	c.Sources = append([]Source{}, c.Sources...)
 	c.Rules = append([]Rule{}, c.Rules...)
 	c.Allow = append([]string{}, c.Allow...)
+	c.DisabledOperations = slices.Clone(c.DisabledOperations)
 	for i, src := range c.Sources {
 		c.Sources[i].Paths = append([]string{}, src.Paths...)
 		if !src.Enabled || c.Mode == "off" {
@@ -217,10 +289,11 @@ func (s *Service) save(ctx context.Context, c Config, peer string) error {
 	if _, err = tx.ExecContext(ctx, "INSERT OR REPLACE INTO state VALUES('config',?)", string(raw)); err != nil {
 		return err
 	}
-	// 单纯调整保留天数不丢弃待执行任务。规则、来源或保护名单变化时撤销旧决策。
+	// 保留天数和操作审计不改变防护判断，保留计数窗口及未写入审计的成功重置时间。
 	current := s.cfg.Load()
-	if c.Mode != "protect" || current.Mode != "protect" || !reflect.DeepEqual(c.Sources, current.Sources) ||
-		!reflect.DeepEqual(c.Allow, current.Allow) || !reflect.DeepEqual(c.Rules, current.Rules) {
+	resetWindow := c.Mode != current.Mode || !reflect.DeepEqual(c.Sources, current.Sources) ||
+		!slices.Equal(c.Allow, current.Allow) || !slices.Equal(c.Rules, current.Rules)
+	if c.Mode != "protect" || resetWindow {
 		if _, err = tx.ExecContext(ctx, "DELETE FROM pending_auto"); err != nil {
 			return err
 		}
@@ -236,7 +309,10 @@ func (s *Service) save(ctx context.Context, c Config, peer string) error {
 		return err
 	}
 	s.stopWarning.Store(false)
-	s.epoch = time.Now().UnixNano()
+	if resetWindow {
+		s.epoch = time.Now().UnixNano()
+		s.hiddenResets = nil
+	}
 	s.cfg.Store(&c)
 	s.healthMu.Lock()
 	s.health = map[string]Health{}
@@ -356,7 +432,7 @@ const (
 func loginAttempt(ctx context.Context, tx *sql.Tx, e Event, epoch int64) (bool, error) {
 	var stale bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='access'
-		AND live=? AND at>? AND status=200 AND `+loginSQL+`)`, e.Source, e.IP, epoch, e.At).Scan(&stale)
+		AND live=? AND at>=? AND status=200 AND `+loginSQL+`)`, e.Source, e.IP, epoch, e.At).Scan(&stale)
 	if err != nil || stale || e.Path != fallbackPath {
 		return !stale, err
 	}
@@ -368,7 +444,7 @@ func loginAttempt(ctx context.Context, tx *sql.Tx, e Event, epoch int64) (bool, 
 	return !paired, err
 }
 
-// 同一事务提交本批事件、认证窗口和游标。仅允许启用后新到的、已确认来源的事件参与封禁。
+// 同一事务提交事件、认证窗口和游标。关闭操作记录仍保留认证防护所需的 401/403 和成功重置。
 func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cursor string, replay bool) error {
 	s.guard.Lock()
 	defer s.guard.Unlock()
@@ -393,7 +469,17 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 	defer tx.Rollback()
 	var late uint64
 	now := time.Now().Unix()
-	targets := map[string]Event{}
+	// 超过最大来源延迟的事件不会参与实时窗口，旧重置时间也随之失效。
+	if len(s.hiddenResets) > 0 && now >= s.resetCleanup {
+		for key, at := range s.hiddenResets {
+			if at < now-(maxSourceInterval+30) {
+				delete(s.hiddenResets, key)
+			}
+		}
+		s.resetCleanup = now + 60
+	}
+	targets := map[[2]string]Event{}
+	recheck := map[string]bool{}
 	released := map[string]int64{}
 	var threshold *sql.Stmt
 	sources := map[string]Source{}
@@ -403,14 +489,25 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 		}
 	}
 	var insert *sql.Stmt
+	var resets map[[2]string]int64
 	if len(events) > 0 {
-		insert, err = tx.PrepareContext(ctx, insertEvent)
+		insert, err = tx.PrepareContext(ctx, "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,operation) VALUES(?,?,?,?,?,?,?,?,?,'',?)")
 		if err != nil {
 			return err
 		}
 	}
 	for _, e := range events {
 		if e.At < now-int64(c.Days)*86400 || e.At > now+60 {
+			continue
+		}
+		login := e.Method == "GET" && (e.Path == loginPath || e.Path == loginV8Path || e.Path == fallbackPath)
+		skip := e.Operation != "" && slices.Contains(c.DisabledOperations, e.Operation)
+		if skip && (e.Kind == "auth" || e.Kind == "denied") {
+			// 拒绝访问仍是安全事件，不单独记录已关闭的操作。
+			e.Operation = ""
+			skip = false
+		}
+		if skip && !(login && e.Status == 200) {
 			continue
 		}
 		var live int64
@@ -420,30 +517,48 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 		} else if !replay && e.At > s.epoch/1e9 && e.At <= now && src.Trusted && e.Eligible && c.Mode == "protect" {
 			late++
 		}
-		if (e.Kind == "access" || e.Kind == "change") && e.Eligible {
+		if !skip && (e.Kind == "access" || e.Kind == "change") && e.Eligible {
 			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='auth' AND live=? AND at BETWEEN ? AND ? LIMIT 1 OFFSET 2)", e.Source, e.IP, live, e.At-300, e.At).Scan(&e.Risk)
 			if err != nil {
 				return err
 			}
 		}
-		// 先计算失败后成功的风险，再撤销同来源尚未执行的认证封禁。扫描和模型规则独立。
-		login := e.Method == "GET" && (e.Path == loginPath || e.Path == loginV8Path || e.Path == fallbackPath)
-		if live != 0 && e.Kind == "access" && e.Status == 200 && login {
-			if _, err = tx.ExecContext(ctx, `UPDATE events SET live=0 WHERE source=? AND ip=? AND kind='auth' AND live=? AND at<=?`, e.Source, e.IP, live, e.At); err != nil {
+		// 同秒先后无法从日志确定，成功优先。重启前排队的认证依据也必须撤销。
+		if !replay && e.At <= now && e.Kind == "access" && e.Status == 200 && login {
+			// 延迟到重启后的成功只能撤销已保存的依据，不能参与新窗口计数。
+			result, err := tx.ExecContext(ctx, `UPDATE events SET live=0 WHERE source=? AND ip=? AND kind='auth'
+				AND live IN (nullif(?,0),(SELECT epoch FROM pending_auth WHERE ip=? AND source=?)) AND at<=?`,
+				e.Source, e.IP, live, e.IP, e.Source, e.At)
+			if err != nil {
 				return err
 			}
-			if pending := targets[e.IP]; pending.Kind == "auth" && pending.Source == e.Source && pending.At <= e.At {
-				delete(targets, e.IP)
-			}
-			if _, err = tx.ExecContext(ctx, `DELETE FROM pending_auto WHERE ip=? AND source=? AND kind='auth'
-				AND NOT EXISTS(SELECT 1 FROM events WHERE source=? AND ip=? AND kind='auth' AND live=? AND risk=1 AND at>? AND `+loginSQL+`)`,
-				e.IP, e.Source, e.Source, e.IP, live, e.At); err != nil {
+			changed, err := result.RowsAffected()
+			if err != nil {
 				return err
 			}
+			if changed > 0 && c.Mode == "protect" && src.Trusted {
+				recheck[e.IP] = true
+			}
+		}
+		if skip {
+			// 同一来源的旧失败可能延迟到达。关闭配置读取审计时，仅在进程内暂存最近的重置时间。
+			if live != 0 {
+				if resets == nil {
+					resets = make(map[[2]string]int64)
+				}
+				key := [2]string{e.Source, e.IP}
+				resets[key] = max(resets[key], e.At)
+			}
+			continue
 		}
 		countAttempt := true
 		if e.Kind == "auth" && login && live != 0 {
-			countAttempt, err = loginAttempt(ctx, tx, e, live)
+			id := [2]string{e.Source, e.IP}
+			if max(resets[id], s.hiddenResets[id]) >= e.At {
+				countAttempt = false
+			} else {
+				countAttempt, err = loginAttempt(ctx, tx, e, live)
+			}
 			if err != nil {
 				return err
 			}
@@ -485,12 +600,13 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 			}
 			ip, _ := netip.ParseAddr(e.IP)
 			// 同一地址同时触发多类规则时，优先保留不会被登录成功撤销的任务。
-			previous := targets[e.IP]
+			key := [2]string{e.Source, e.IP}
+			previous := targets[key]
 			if c.eligible(ip) && (e.Kind != "auth" || previous.Kind == "" || (previous.Kind == "auth" && e.At >= previous.At)) {
-				targets[e.IP] = e
+				targets[key] = e
 			}
 		}
-		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, ""); err != nil {
+		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, e.Operation); err != nil {
 			return err
 		}
 	}
@@ -500,7 +616,8 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 		}
 	}
 	// 任务与游标同事务落库。执行次数按轮限制，不截断同一批中的其他地址。
-	for ip, e := range targets {
+	for _, e := range targets {
+		ip := e.IP
 		if _, err = tx.ExecContext(ctx, `INSERT INTO pending_auto(ip,source,kind,expires,due)
 			SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM events WHERE ip=? AND kind IN ('ban','unban') AND at>=?)
 			ON CONFLICT(ip) DO UPDATE SET source=excluded.source,kind=excluded.kind,expires=excluded.expires,due=excluded.due,attempts=0
@@ -508,9 +625,31 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 			ip, e.Source, e.Kind, now+300, now, ip, now-60); err != nil {
 			return err
 		}
+		// 同 IP 的多个来源共享派发和重试次数，但保留各自触发时的窗口。
+		if e.Kind == "auth" {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO pending_auth(ip,source,epoch,at)
+				SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM pending_auto WHERE ip=? AND kind='auth')
+				ON CONFLICT(ip,source) DO UPDATE SET epoch=excluded.epoch,at=excluded.at
+				WHERE excluded.at>=pending_auth.at`, ip, e.Source, s.epoch, e.At, ip); err != nil {
+				return err
+			}
+		}
+	}
+	for ip := range recheck {
+		if err = recheckAuth(ctx, tx, c, ip); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
+	}
+	// 事务失败不能留下重置标记，否则重试时会跳过尚未处理的失败请求。
+	if s.hiddenResets == nil {
+		s.hiddenResets = resets
+	} else {
+		for id, at := range resets {
+			s.hiddenResets[id] = max(s.hiddenResets[id], at)
+		}
 	}
 	s.late.Add(late)
 	return nil

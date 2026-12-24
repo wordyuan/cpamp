@@ -3,13 +3,12 @@ import { normalizeUsageServiceBase } from '@/services/api/usageService';
 
 export type Source = {
   Name: string;
-  Kind: 'api' | 'panel' | 'cpa' | 'npm';
+  Kind: 'api' | 'panel' | 'cpa';
   Zone: string;
   Paths: string[];
   Enabled: boolean;
   Trusted: boolean;
   History: boolean;
-  ScanOnly: boolean;
   ExcludeScans?: boolean;
   Binding?: string;
   Interval: number;
@@ -20,6 +19,7 @@ export type Config = {
   Days: number;
   Allow: string[];
   Sources: Source[];
+  DisabledOperations?: string[] | null;
   Rules: { Kind: string; Enabled: boolean; Count: number; Seconds: number }[];
 };
 
@@ -43,6 +43,7 @@ export type SecurityEvent = {
   Method: string;
   Path: string;
   Reason?: string;
+  Operation?: string;
   Risk: boolean;
   Region: string;
   ISP: string;
@@ -83,27 +84,54 @@ export type BanSummary = { Unique: number; Matches: string[] };
 export type Bans = {
   Page: number;
   Total: number;
-  Bans: { IP: string; Jail: string; Until: string; Reason?: string }[];
+  Bans: { IP: string; Jail: string; Until: string; Region?: string; Reason?: string }[];
   ReasonsUnavailable?: boolean;
   Cloudflare: string;
 };
 export type BanTarget = { IP: string; Status: 'ready' | 'invalid' | 'protected' | 'duplicate' | 'active' };
 export type Preview = { Binding?: string; Lines: number; Matched: number; Files: string[] | null };
-export type Filters = { ip: string; kind: string; status: string; source: string; path: string };
-export const empty = { ip: '', kind: '', status: '', source: '', path: '' };
+export type Filters = { ip: string; kind: string; operation: string; status: string; source: string; path: string };
+export const empty = { ip: '', kind: '', operation: '', status: '', source: '', path: '' };
 export type Tab = 'overview' | 'events' | 'audit' | 'bans';
 export type Paging = { page: number; pageSize: number };
-export type Query = Filters & Paging & { tab: Tab; days: number };
+export type Query = Filters & Paging & { tab: Tab | 'active'; days: number };
 export type Translate = (zh: string, en: string) => string;
 
 // 统一安全事件和规则的名称，避免把模型 401 直接解释成客户端密钥错误。
 export function labels(t: Translate): Record<string, string> {
   return {
     auth: t('管理认证失败', 'Admin 401'), denied: t('管理访问被拒', 'Admin 403'),
+    model_list: t('模型列表认证失败', 'Model list 401'),
     model: t('模型接口 401', 'Model 401'), scan: t('敏感路径探测', 'Sensitive path scan'),
+    request_error: t('管理请求失败', 'Admin request failed'),
     change: t('管理写请求', 'Admin write request'), access: t('管理读取', 'Admin read'),
     settings: t('安全设置', 'Security settings'), pending: t('结果待核实', 'Pending'),
     ban: t('封禁', 'Ban'), unban: t('解禁', 'Unban'), failure: t('操作异常', 'Action error'),
+  };
+}
+
+// 设置、筛选和审计共用后端的操作标识。名称只描述接口请求，不推断操作人员或变更结果。
+export function operationLabels(t: Translate): Record<string, string> {
+  return {
+    config_read: t('读取配置', 'Read configuration'),
+    yaml_read: t('读取配置文件', 'Read configuration file'),
+    yaml_write: t('保存配置文件', 'Save configuration file'),
+    manager_write: t('保存面板配置', 'Save panel settings'),
+    routing_write: t('修改调度策略', 'Update routing strategy'),
+    logs_clear: t('清空运行日志', 'Clear logs'),
+    keys_read: t('读取 API Key', 'Read API keys'),
+    keys_replace: t('替换 API Key 列表', 'Replace API keys'),
+    keys_update: t('修改 API Key', 'Update API key'),
+    keys_delete: t('删除 API Key', 'Delete API key'),
+    files_list: t('查看凭证列表', 'List credentials'),
+    files_download: t('下载凭证', 'Download credentials'),
+    files_upload: t('上传凭证', 'Upload credentials'),
+    files_delete: t('删除凭证', 'Delete credentials'),
+    files_status: t('修改凭证状态', 'Update credential status'),
+    files_fields: t('修改凭证属性', 'Update credential fields'),
+    files_refresh: t('刷新凭证', 'Refresh credentials'),
+    other_read: t('其他管理读取', 'Other admin reads'),
+    other_write: t('其他管理写请求', 'Other admin writes'),
   };
 }
 
@@ -113,7 +141,7 @@ export function securityApi(base: string, key: string) {
   const options = { headers: { Authorization: 'Bearer ' + key }, timeout: 12000 };
   return {
     board: async (params: Query, signal: AbortSignal) =>
-      (await axios.get<Board>(url, { ...options, params, signal })).data,
+      (await axios.get<Board>(url, { ...options, params: params.tab === 'active' ? { tab: 'active' } : params, signal })).data,
     status: async (signal: AbortSignal) =>
       (await axios.get<{ State: Fail2banState }>(url + '/status', { ...options, signal })).data.State,
     list: async ({ page, pageSize }: Paging, signal: AbortSignal) =>

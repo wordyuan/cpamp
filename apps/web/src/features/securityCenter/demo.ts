@@ -1,7 +1,7 @@
 import type { Bans, BanSummary, Board, Item, Paging, Query, SecurityEvent } from './security';
 
 const banned = Array.from({ length: 23 }, (_, i) => ({
-  IP: '192.0.2.' + (15 + i), Jail: 'permanent', Until: '', Reason: '重复探测敏感路径',
+  IP: '192.0.2.' + (15 + i), Jail: 'permanent', Until: '', Region: '中国 · 广东省 · 深圳市', Reason: '重复探测敏感路径',
 }));
 
 // 模拟宿主机分页，名单与历史各自维护页码。
@@ -15,33 +15,46 @@ export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
 
-// 演示仅使用保留网段，按相同的筛选、分组和分页口径生成榜单。
+// 示例地址使用固定的城市级归属地，确保同一 IP 在排行与事件明细中显示一致。
 export function demoBoard(q: Query): Board {
   const now = Math.floor(Date.now() / 1000);
   const Step = q.days === 1 ? 3600 : 86400;
   const Since = now - q.days * 86400;
-  const events: SecurityEvent[] = Array.from({ length: 320 }, (_, i) => {
-    const [Kind, Status, Path] = ([
-      ['auth', 401, '/v0/management/config'], ['scan', 404, '/.env'],
-      ['auth', 401, '/v0/management/auth-files'], ['model', 401, '/v1/models'],
-      ['denied', 403, '/v0/management/config'], ['access', 200, '/usage-service/config'],
-      ['change', 200, '/v0/management/api-keys'], ['ban', 0, 'manual/permanent'],
-    ] as const)[i % 8];
-    const Source = Kind === 'scan' ? 'NPM' : Kind === 'access' ? 'CPAMP' : 'CPA';
+  const events: SecurityEvent[] = Array.from({ length: q.tab === 'active' ? 0 : 320 }, (_, i) => {
+    const [Kind, Status, Path, Method, Operation] = ([
+      ['auth', 401, '/v0/management/config', 'GET', 'config_read'], ['scan', 404, '/.env', 'GET'],
+      ['auth', 401, '/v0/management/auth-files', 'GET', 'files_list'], ['model_list', 401, '/v1/models', 'GET'],
+      ['model', 401, '/v1/responses', 'POST'],
+      ['denied', 403, '/v0/management/config', 'GET', 'config_read'],
+      ['access', 200, '/v0/management/auth-files/download', 'GET', 'files_download'],
+      ['change', 200, '/v0/management/auth-files/fields', 'PATCH', 'files_fields'],
+      ['ban', 0, 'manual/permanent', 'ban'],
+      ['change', 200, '/v0/management/api-keys', 'PUT', 'keys_replace'],
+      ['change', 200, '/v0/management/auth-files/status', 'PATCH', 'files_status'],
+      ['request_error', 500, '/v0/management/config.yaml', 'PUT', 'yaml_write'],
+      ['access', 200, '/usage-service/config', 'GET', 'config_read'],
+      ['change', 200, '/v0/management/auth-files', 'DELETE', 'files_delete'],
+      ['change', 200, '/usage-service/config', 'PUT', 'manager_write'],
+      ['change', 200, '/v0/management/logs', 'DELETE', 'logs_clear'],
+      ['ban', 0, 'manual/permanent', 'ban'],
+    ] as const)[i % 17];
+    const Source = Path.startsWith('/usage-service/') ? 'CPAMP' : 'CPA';
     return {
       Reason: Kind === 'ban' ? '重复探测敏感路径' : undefined,
       ID: i + 1, Peer: '', At: now - 30 - (i < 80 ? i * 984 : i * 7900), Source, Kind, Status, Path,
       IP: i % 3 === 0 ? '192.0.2.15' : (i % 3 === 1 ? '198.51.100.' : '203.0.113.') + (i % 36 + 1),
-      Region: ['美国', '日本', '德国'][i % 3], ISP: i % 3 === 0 ? 'Demo ISP' : '',
-      Method: Kind === 'ban' ? 'ban' : Kind === 'change' ? 'PUT' : 'GET',
+      Region: ['中国 · 广东省 · 深圳市', '日本 · 大阪府 · 大阪市', '美国 · 加利福尼亚州 · 旧金山'][i % 3],
+      ISP: i % 3 === 0 ? '中国电信' : '',
+      Method, Operation,
       Risk: i % 9 === 0 && Kind === 'auth',
     };
   }).filter(e => e.At >= Since && (!q.ip || e.IP === q.ip) && (!q.kind || e.Kind === q.kind)
+    && (!q.operation || e.Operation === q.operation)
     && (!q.source || e.Source === q.source) && (!q.path || e.Path === q.path || e.Reason === q.path)
     && (!q.status || String(e.Status) === q.status)
     && (q.tab === 'bans' ? e.Kind === 'ban' : q.tab === 'events' ? e.Kind !== 'ban'
-      : q.tab === 'audit' ? !['scan', 'model'].includes(e.Kind) : true));
-  const suspicious = events.filter(e => ['auth', 'denied', 'model', 'scan'].includes(e.Kind));
+      : q.tab === 'audit' ? !['scan', 'model', 'model_list'].includes(e.Kind) : true));
+  const suspicious = events.filter(e => ['auth', 'denied', 'model', 'model_list', 'scan'].includes(e.Kind));
   function group(label: (e: SecurityEvent) => string) {
     const result = new Map<string, Item>();
     for (const e of suspicious) {
@@ -64,13 +77,12 @@ export function demoBoard(q: Query): Board {
     StopWarning: false, CollectionPaused: false, Late: 0, StoragePercent: 4, Queued: 0, Retrying: 0,
     Config: {
       Mode: 'observe', Days: 30, Allow: [],
-      Sources: ['api', 'panel', 'npm'].map((kind, i) => ({
-        Name: ['CPA', 'CPAMP', 'NPM'][i], Kind: kind as 'api' | 'panel' | 'npm',
-        Zone: 'Asia/Shanghai', Enabled: true, Interval: 30, History: false, Trusted: false,
-        ExcludeScans: kind === 'api', ScanOnly: kind === 'npm', Paths: kind === 'npm' ? ['npm/*_access.log'] : [],
-      })),
-      Rules: ['auth', 'scan', 'model'].map((Kind, i) => ({
-        Kind, Enabled: i !== 2, Count: [10, 10, 30][i], Seconds: [300, 60, 300][i],
+      Sources: [
+        { Name: 'CPA', Kind: 'api', Zone: 'Asia/Shanghai', Enabled: true, Interval: 30, History: false, Trusted: false, Paths: [] },
+        { Name: 'CPAMP', Kind: 'panel', Zone: '', Enabled: true, Interval: 5, History: false, Trusted: false, Paths: [] },
+      ],
+      Rules: ['auth', 'scan', 'model_list'].map((Kind, i) => ({
+        Kind, Enabled: i !== 2, Count: [5, 10, 20][i], Seconds: [300, 60, 300][i],
       })),
     },
     Now: now, Since, Step, Page, Regions, Health: {}, Bridge: true, Dropped: 0,

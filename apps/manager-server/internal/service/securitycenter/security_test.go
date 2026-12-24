@@ -22,15 +22,26 @@ const sample = `[2026-12-23 13:48:41] [--------] [warn ] [gin_logger.go:112] 401
 
 func TestSecurityCenterLogs(t *testing.T) {
 	zone, _ := time.LoadLocation("Asia/Shanghai")
-	e, ok := parseLine(sample, false, zone)
+	e, ok := parseLine(sample, zone)
 	if !ok || e.Kind != "auth" || e.Path != "/v0/management/config" {
 		t.Fatal(e)
 	}
+	// CPA 可能追加计费标记或错误描述，均不改变事件或泄露附加内容。
+	for _, suffix := range []string{" [credits]", " | private error", " [credits] | credential=hidden"} {
+		if got, ok := parseLine(sample+suffix, zone); !ok || got != e {
+			t.Fatal("unexpected event for CPA suffix", got)
+		}
+	}
+	for _, suffix := range []string{" extra", " [unknown]", " | error\n" + sample} {
+		if _, ok := parseLine(sample+suffix, zone); ok {
+			t.Fatal("accepted unrelated suffix")
+		}
+	}
 	ng := `[23/Dec/2026:05:48:41 +0000] - 401 401 - GET https host "/v0/management/config?key=a" [Client 8.8.4.4] [Length 123]`
-	if n, ok := parseLine(ng, true, nil); !ok || n != e {
+	if n, ok := parseLine(ng, zone); ok {
 		t.Fatal(n)
 	}
-	if d, _ := parseLine(strings.Replace(sample, "401", "403", 1), false, zone); d.Kind != "denied" {
+	if d, _ := parseLine(strings.Replace(sample, "401", "403", 1), zone); d.Kind != "denied" {
 		t.Fatal(d)
 	}
 	if _, ok := classify(0, "8.8.8.8", "GET", "/v1/responses", 429); ok {
@@ -47,9 +58,297 @@ func TestSecurityCenterLogs(t *testing.T) {
 		}
 	}
 	for _, path := range []string{"../data.key", "x/../main.log", "/root/a.log", "*.sqlite", "x\\a.log"} {
-		if (Source{Name: "x", Kind: "npm", Interval: 5, Paths: []string{path}}).validate() == nil {
+		if (Source{Name: "x", Kind: "cpa", Zone: "UTC", Interval: 5, Paths: []string{path}}).validate() == nil {
 			t.Fatal(path)
 		}
+	}
+}
+
+// 只有模型列表的 GET 401 可以累计，其他方法、相似路径和生成接口保留事件但不参与封禁。
+func TestSecurityCenterModelListWindow(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	if c.Rules[2] != (Rule{"model_list", false, 20, 300}) {
+		t.Fatal(c.Rules)
+	}
+	c.Mode = "protect"
+	c.Sources = []Source{{Kind: "cpa", Zone: "UTC", Name: "CPA", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"main.log"}}}
+	s.socket = "unused"
+	c.Rules[2].Count = 2
+	at := time.Now().Unix() - 2
+	event := func(method, path string) Event {
+		e, ok := classify(at, "8.8.8.8", method, path, 401)
+		if !ok {
+			t.Fatal(method, path)
+		}
+		e.Source, e.Eligible = "CPA", true
+		return e
+	}
+	record := func(want string, batch ...Event) {
+		t.Helper()
+		if err := s.record(ctx, s.cfg.Load(), batch, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+		var kind string
+		if err := s.db.QueryRow("SELECT coalesce(max(kind),'') FROM pending_auto").Scan(&kind); err != nil || kind != want {
+			t.Fatal(kind, want, err)
+		}
+	}
+	list := event("GET", "/v1/models?secret=hidden")
+	if list.Kind != "model_list" || list.Path != "/v1/models" {
+		t.Fatal(list)
+	}
+	for _, enabled := range []bool{false, true} {
+		c.Rules[2].Enabled = enabled
+		if err := s.Save(ctx, c, "peer"); err != nil {
+			t.Fatal(err)
+		}
+		s.epoch = (at - 1) * 1e9
+		if !enabled {
+			record("", list, list)
+			at++
+			list.At = at
+		}
+	}
+	record("", event("POST", "/v1/models"), event("GET", "/v1/models/"), event("GET", "/v1/models/a"),
+		event("POST", "/v1/responses"), event("POST", "/v1/chat/completions"), event("POST", "/v1/messages"))
+	record("", list)
+	board, err := s.Board(ctx, url.Values{"tab": {"events"}, "kind": {"model"}})
+	if err != nil || board.Total != 6 {
+		t.Fatal(board.Total, err)
+	}
+	for _, e := range board.Events {
+		if e.Risk {
+			t.Fatal(e)
+		}
+	}
+	record("model_list", list)
+	board, err = s.Board(ctx, url.Values{"tab": {"overview"}})
+	if err != nil || board.High != 1 || board.Hosts != 1 || len(board.Types) != 2 {
+		t.Fatal(board, err)
+	}
+}
+
+// 旧版规则不能沿用授权或执行路径不明的待封禁任务，升级不清空已记录的历史。
+func TestSecurityCenterRetireModelRule(t *testing.T) {
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Rules[0].Count = 10
+	c.Rules[2] = Rule{"model", true, 45, 90}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO state VALUES('config',?)", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO pending_auto VALUES ('8.8.8.8','CPA','model',100,1,0), ('8.8.4.4','CPA','auth',100,1,0)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(insertEvent, time.Now().Unix(), "CPA", "model", "8.8.8.8", "POST", "/v1/responses", 401, false, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		cfg, err := loadConfig(s.db)
+		if err != nil || cfg.Rules[0].Count != 10 || cfg.Rules[2] != (Rule{"model_list", false, 45, 90}) {
+			t.Fatal(cfg, err)
+		}
+	}
+	var pending string
+	if err = s.db.QueryRow("SELECT group_concat(kind) FROM pending_auto").Scan(&pending); err != nil || pending != "auth" {
+		t.Fatal(pending, err)
+	}
+	if _, err = s.db.Exec(insertEvent, time.Now().Unix(), "CPA", "ban", "8.8.8.8", "ban", "model/auto", 0, false, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	for tab, total := range map[string]int64{"active": 0, "bans": 1, "events": 1} {
+		board, err := s.Board(context.Background(), url.Values{"tab": {tab}})
+		if err != nil || board.Total != total || int64(len(board.Events)) != total || board.Config == nil {
+			t.Fatal(tab, board, err)
+		}
+	}
+	if c.validate() == nil {
+		t.Fatal("retired model rule accepted")
+	}
+}
+
+// 旧代理来源升级后不能继续采集或排队封禁，也不能影响已配置的 CPA 和历史审计。
+func TestSecurityCenterRetireProxySources(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := defaults()
+	c.Mode = "protect"
+	c.Sources[0].ExcludeScans = true
+	old := Source{Name: "Edge", Kind: "npm", Paths: []string{"access.log"}, Enabled: true, Trusted: true, Interval: 5}
+	c.Sources = append([]Source{old}, c.Sources...)
+	c.Sources = append(c.Sources, Source{Name: "Extra", Kind: "npm", Interval: 5, Paths: []string{"extra.log"}})
+	raw, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO state VALUES('config',?)", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("INSERT INTO pending_auto VALUES ('8.8.8.8','Edge','auth',100,1,0), ('8.8.4.4','CPA','scan',100,1,0)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(insertEvent, time.Now().Unix(), "Edge", "scan", "8.8.8.8", "GET", "/.env", 404, false, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cfg := s.cfg.Load()
+	if len(cfg.Sources) != 2 || cfg.Sources[0].Kind != "api" || !cfg.Sources[0].ExcludeScans || cfg.Sources[1].Kind != "panel" || cfg.Mode != "protect" {
+		t.Fatal(cfg)
+	}
+	ctx := context.Background()
+	stored, err := s.checkpoint(ctx, "config")
+	if err != nil || strings.Contains(stored, "npm") || stored == "" {
+		t.Fatal(stored, err)
+	}
+	var pending string
+	if err = s.db.QueryRow("SELECT group_concat(source) FROM pending_auto").Scan(&pending); err != nil || pending != "CPA" {
+		t.Fatal(pending, err)
+	}
+	board, err := s.Board(ctx, url.Values{"tab": {"events"}, "source": {"Edge"}})
+	if err != nil || board.Total != 1 || board.Events[0].Source != "Edge" {
+		t.Fatal(board, err)
+	}
+	c.Mode = "observe"
+	if err = s.Save(ctx, c, "peer"); err == nil {
+		t.Fatal("retired source accepted")
+	}
+	if _, err = s.Preview(ctx, old); err == nil {
+		t.Fatal("retired source preview accepted")
+	}
+}
+
+// 只识别明确的方法与固定路径。未知子路径、查询参数和凭证文件名不能落入审计。
+func TestSecurityCenterOperationRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, operation string
+	}{
+		{"GET", "/v0/management/config", "config_read"},
+		{"PUT", "/usage-service/config", "manager_write"},
+		{"GET", "/v8/management/auth-files/download", "files_download"},
+		{"GET", "/v0/management/auth-files", "files_list"},
+		{"POST", "/v0/management/auth-files", "files_upload"},
+		{"DELETE", "/v0/management/auth-files", "files_delete"},
+		{"PATCH", "/v0/management/auth-files/fields", "files_fields"},
+		{"PATCH", "/v0/management/auth-files/status", "files_status"},
+		{"POST", "/v0/management/auth-files/refresh", "files_refresh"},
+		{"PUT", "/v0/management/config.yaml", "yaml_write"},
+		{"GET", "/v0/management/config.yaml", "yaml_read"},
+		{"DELETE", "/v0/management/logs", "logs_clear"},
+		{"GET", "/v0/management/api-keys", "keys_read"},
+		{"PUT", "/v0/management/api-keys", "keys_replace"},
+		{"PATCH", "/v0/management/api-keys", "keys_update"},
+		{"DELETE", "/v0/management/api-keys", "keys_delete"},
+		{"PUT", "/v0/management/routing/strategy", "routing_write"},
+	} {
+		e, ok := classify(1, "8.8.8.8", tc.method, tc.path+"?name=secret", 200)
+		if !ok || e.Path != tc.path || e.Operation != tc.operation {
+			t.Fatalf("%+v: %+v", tc, e)
+		}
+	}
+	for _, method := range []string{"GET", "DELETE"} {
+		e, ok := classify(1, "8.8.8.8", method, "/v0/management/auth-files/download/secret", 200)
+		if !ok || e.Path != "/v0/management/auth-files" || !strings.HasPrefix(e.Operation, "other_") {
+			t.Fatal(e)
+		}
+	}
+}
+
+// 操作开关只控制新记录，历史、分页总数和认证窗口不依赖当前显示设置。
+func TestSecurityCenterOperationAudit(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if s != nil {
+			s.Close()
+		}
+	}()
+	c := defaults()
+	c.Mode = "observe"
+	for _, invalid := range [][]string{{"bogus"}, {"files_download", "files_download"}} {
+		c.DisabledOperations = invalid
+		if s.Save(ctx, c, "peer") == nil {
+			t.Fatal("invalid audit settings accepted")
+		}
+	}
+	c.DisabledOperations = nil
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	event := func(path string, status int) Event {
+		e, ok := classify(now, "8.8.8.8", "GET", "/v0/management/"+path+"?name=secret", status)
+		if !ok {
+			t.Fatal(path)
+		}
+		e.Source = "CPA"
+		return e
+	}
+	record := func(events ...Event) {
+		t.Helper()
+		if err := s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch := []Event{event("auth-files", 200), event("auth-files/download", 500)}
+	for range 10 {
+		batch = append(batch, event("auth-files/download", 200))
+	}
+	record(batch...)
+	c.DisabledOperations = []string{"files_download", "config_read"}
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.epoch = time.Now().Add(-time.Minute).UnixNano()
+	bad := event("config", 401)
+	bad.At -= 2
+	record(bad, event("config", 200), bad)
+	record(bad, event("auth-files/download", 200), event("auth-files/download", 500), event("auth-files/download", 403))
+	q := url.Values{"tab": {"audit"}, "operation": {"files_download"}, "page": {"2"}}
+	d, err := s.Board(ctx, q)
+	if err != nil || d.Total != 11 || len(d.Events) != 1 || d.Events[0].Kind != "request_error" ||
+		d.Events[0].Operation != "files_download" || d.Events[0].Path != "/v0/management/auth-files/download" {
+		t.Fatal(d, err)
+	}
+	var successes, live, failures, denied, downloads int
+	err = s.db.QueryRow("SELECT sum(kind='access'),sum(kind='auth' AND live<>0),sum(kind='auth'),sum(kind='denied'),sum(operation='files_download') FROM events").
+		Scan(&successes, &live, &failures, &denied, &downloads)
+	if err != nil || successes != 11 || live != 0 || failures != 3 || denied != 1 || downloads != 11 {
+		t.Fatal(err, successes, live, failures, denied, downloads)
 	}
 }
 
@@ -178,12 +477,12 @@ func TestSecurityCenterLoginWindow(t *testing.T) {
 	}
 	defer s.Close()
 	c := defaults()
-	if c.Rules[0].Count != 10 {
+	if c.Rules[0] != (Rule{"auth", true, 5, 300}) {
 		t.Fatal("unsafe initial threshold")
 	}
 	c.Mode = "protect"
-	c.Sources = []Source{{Kind: "npm", Name: "panel-web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"panel.log"}},
-		{Kind: "npm", Name: "other", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"other.log"}}}
+	c.Sources = []Source{{Kind: "cpa", Zone: "UTC", Name: "panel-web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"panel.log"}},
+		{Kind: "cpa", Zone: "UTC", Name: "other", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"other.log"}}}
 	s.socket = "unused"
 	c.Rules[0].Count = 3
 	c.Rules[1].Count = 2
@@ -260,6 +559,157 @@ func TestSecurityCenterLoginWindow(t *testing.T) {
 	expect("scan")
 }
 
+// 成功可能晚于触发封禁的记录到达。保留风险审计，实际派发必须基于剩余失败次数。
+func TestSecurityCenterAuthDecisions(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	s, err := Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.Close() }()
+	s.socket = "unused"
+	c := defaults()
+	c.Mode = "protect"
+	c.Sources = []Source{
+		{Kind: "cpa", Zone: "UTC", Name: "A", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"a.log"}},
+		{Kind: "cpa", Zone: "UTC", Name: "B", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"b.log"}},
+	}
+	save := func() {
+		t.Helper()
+		if err := s.Save(ctx, c, "peer"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	s.epoch = time.Now().Add(-time.Minute).UnixNano()
+	at := time.Now().Unix() - 30
+	ip := "8.8.4.1"
+	event := func(second int64, status int) Event {
+		e, ok := classify(at+second, ip, "GET", loginPath, status)
+		if !ok {
+			t.Fatal(status)
+		}
+		e.Source, e.Eligible = "A", true
+		return e
+	}
+	record := func(batch ...Event) {
+		t.Helper()
+		if err := s.record(ctx, s.cfg.Load(), batch, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(source string, origins int) {
+		t.Helper()
+		var got string
+		var n int
+		err := s.db.QueryRow(`SELECT coalesce((SELECT source FROM pending_auto WHERE ip=?),''),
+			(SELECT count(*) FROM pending_auth WHERE ip=?)`, ip, ip).Scan(&got, &n)
+		if err != nil || got != source || n != origins {
+			t.Fatalf("ip %s: got %q (%d), want %q (%d): %v", ip, got, n, source, origins, err)
+		}
+	}
+	burst := func() []Event {
+		return []Event{event(0, 401), event(1, 401), event(2, 401), event(3, 401), event(5, 401)}
+	}
+	record(burst()...)
+	record(event(6, 403))
+	expect("A", 1)
+	record(event(4, 200))
+	expect("", 0)
+	if handled, err := s.nextBan(ctx, s.cfg.Load()); handled || err != nil {
+		t.Fatal("late success left a dispatchable task", err)
+	}
+
+	ip = "8.8.4.2"
+	record(append(burst(), event(4, 200))...)
+	expect("", 0)
+	record(event(6, 401), event(7, 401), event(8, 401), event(9, 401))
+	expect("A", 1)
+	record(event(4, 200))
+	expect("A", 1)
+	record(event(9, 200))
+	expect("", 0)
+
+	ip = "8.8.4.3"
+	record(event(5, 200))
+	record(burst()...)
+	expect("", 0)
+	ip = "8.8.4.4"
+	c.DisabledOperations = []string{"config_read"}
+	save()
+	record(event(5, 200))
+	c.DisabledOperations = nil
+	save()
+	record(burst()...)
+	expect("", 0)
+
+	ip = "8.8.4.5"
+	record(burst()[:4]...)
+	c.Days = 15
+	save()
+	record(event(5, 401))
+	expect("A", 1)
+	other := burst()
+	for i := range other {
+		other[i].Source = "B"
+	}
+	record(other...)
+	expect("A", 2)
+	record(event(6, 200))
+	expect("B", 1)
+	reset := event(7, 200)
+	reset.Source = "B"
+	record(reset)
+	expect("", 0)
+
+	// 即使任务已经入队，依据失效也不能向桥接发送命令。
+	ip = "8.8.4.6"
+	record(burst()...)
+	expect("A", 1)
+	if _, err = s.db.Exec("UPDATE events SET live=0 WHERE ip=? AND at=?", ip, at); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := s.nextBan(ctx, s.cfg.Load()); !handled || err != nil {
+		t.Fatal("stale evidence reached bridge", err)
+	}
+	expect("", 0)
+	// 重启后追读旧游标时，成功时间可能早于进程启动，仍需撤销先前的任务。
+	ip = "8.8.4.7"
+	record(burst()...)
+	expect("A", 1)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = reopened
+	s.socket = "unused"
+	expect("A", 1)
+	record(event(4, 200))
+	expect("", 0)
+
+	// 旧版待办没有独立计数依据，即使来源仍可信也不能在升级后直接封禁。
+	ip = "8.8.4.8"
+	if _, err = s.db.Exec("INSERT INTO pending_auto(ip,source,kind,due,expires) VALUES(?,'A','auth',0,?)", ip, at+300); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := s.nextBan(ctx, s.cfg.Load()); !handled || err != nil {
+		t.Fatal("legacy task reached bridge", err)
+	}
+	expect("", 0)
+
+	s.epoch = time.Now().Add(-time.Minute).UnixNano()
+	ip = "8.8.4.9"
+	record(burst()...)
+	expect("A", 1)
+	c.Rules[0].Count = 6
+	save()
+	expect("", 0)
+}
+
 // 容量不足时保留游标与历史，并允许修改保留天数及停用。
 func TestSecurityCenterStorageAndLateEvents(t *testing.T) {
 	s, err := Open(t.TempDir(), nil, nil)
@@ -271,7 +721,7 @@ func TestSecurityCenterStorageAndLateEvents(t *testing.T) {
 	s.socket = "unused"
 	c := defaults()
 	c.Mode = "protect"
-	c.Sources = []Source{{Kind: "npm", Name: "web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"web.log"}}}
+	c.Sources = []Source{{Kind: "cpa", Zone: "UTC", Name: "web", Enabled: true, Trusted: true, Interval: 10, Paths: []string{"web.log"}}}
 	if err = s.Save(ctx, c, "peer"); err != nil {
 		t.Fatal(err)
 	}

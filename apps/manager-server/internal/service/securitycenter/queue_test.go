@@ -67,14 +67,14 @@ func TestSecurityCenterQueueRecovery(t *testing.T) {
 	defer func() { s.Close() }()
 	c := defaults()
 	c.Mode = "protect"
-	c.Sources = []Source{{Kind: "npm", Name: "Proxy", Paths: []string{"access.log"}, Enabled: true, Trusted: true, Interval: 300}}
+	c.Sources = []Source{{Kind: "cpa", Zone: "UTC", Name: "CPA", Paths: []string{"main.log"}, Enabled: true, Trusted: true, Interval: 300}}
 	check(s.Save(ctx, c, "local"))
 	enqueue := func(start, count int, age int64, replay bool) {
 		s.epoch = time.Now().Add(-time.Hour).UnixNano()
 		var events []Event
 		for i := start; i < start+count; i++ {
 			for range c.Rules[0].Count {
-				events = append(events, Event{IP: fmt.Sprintf("8.8.8.%d", i), Source: "Proxy", Kind: "auth", Status: 401, Method: "GET", Path: "/v0/management/config", Eligible: true, At: time.Now().Unix() - age})
+				events = append(events, Event{IP: fmt.Sprintf("8.8.8.%d", i), Source: "CPA", Kind: "auth", Status: 401, Method: "GET", Path: "/v0/management/config", Eligible: true, At: time.Now().Unix() - age})
 			}
 		}
 		check(s.record(ctx, s.cfg.Load(), events, "cursor-test", "done", replay))

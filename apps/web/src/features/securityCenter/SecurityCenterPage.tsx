@@ -17,7 +17,7 @@ import { demoBans, demoBoard, demoLookup } from './demo';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
-import { empty, labels, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
+import { empty, labels, operationLabels, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 const initialPage = { page: 1, pageSize: 10 };
@@ -50,7 +50,7 @@ function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
   </div>;
 }
 
-// 面板只查询聚合结果。切换条件或离开页面时取消旧请求，避免跨页展示旧的封禁状态。
+// 操作筛选随其他条件提交给服务端，旧记录没有标识时不根据已归类的路径猜测操作。
 export function SecurityCenterPage() {
   const { i18n } = useTranslation();
   const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
@@ -77,7 +77,8 @@ export function SecurityCenterPage() {
   const [ip, setIp] = useState('');
   // 切换管理连接时卸载旧弹窗，取消尚未完成的批次，避免把已确认的地址发往其他实例。
   const [banApi, setBanApi] = useState<typeof api | null>(null);
-  const adding = banApi === api && query.tab === 'bans';
+  const activeBans = query.tab === 'active';
+  const adding = banApi === api && activeBans;
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(r => r + 1);
   useHeaderRefresh(refresh, !settings);
@@ -127,7 +128,7 @@ export function SecurityCenterPage() {
   }, [api, query, revision, auto, demo, busy, adding, settings, key, managerServiceBase]);
 
   // 当前名单与历史使用独立请求，翻页、按时间筛选历史时不反复读取宿主机。
-  const showBans = query.tab === 'bans' && data?.Bridge;
+  const showBans = activeBans && data?.Bridge;
   useEffect(() => {
     if (!showBans || settings || adding || busy || (!demo && (!key || !managerServiceBase))) return;
     const controller = new AbortController();
@@ -171,18 +172,30 @@ export function SecurityCenterPage() {
   const mode = data?.Config.Mode;
   const modes = { off: t('已关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
   const names = labels(t);
-  const tab = query.tab;
+  const operations = operationLabels(t);
+  // 当前名单与历史共用主导航；历史沿用已有的 bans 查询参数。
+  const tab = query.tab === 'active' ? 'bans' : query.tab;
   const changeTab = (next: Tab, address = '') => {
     const f = { ...empty, ip: address };
     setFilters(f);
     setBanApi(null);
-    setQuery({ ...f, tab: next, days: query.days, page: 1, pageSize: query.pageSize });
+    setQuery({ ...f, tab: next === 'bans' ? 'active' : next, days: query.days, page: 1, pageSize: query.pageSize });
     setBanPage(initialPage);
     setBans(undefined);
     setSummary(undefined);
     setBridgeError(false);
     setActionError(false);
     setData(undefined);
+  };
+
+  // 只切换查询目标，两张表保留各自的页码。切换时清除旧结果，防止显示过期的封禁状态。
+  const changeBanView = (next: 'active' | 'bans') => {
+    if (query.tab === next) return;
+    setQuery({ ...query, tab: next });
+    setData(undefined);
+    setBans(undefined);
+    setBridgeError(false);
+    setActionError(false);
   };
 
   // 解禁始终可用，包括关闭采集后。失败时重新查询实际名单，避免乐观显示。
@@ -220,6 +233,7 @@ export function SecurityCenterPage() {
 
   const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
   const live = data?.Bridge && bans && !demo && !busy && !banLoading;
+  const refreshing = loading || (showBans && banLoading);
   const pager = data && <Pager t={t} loading={loading} total={tab === 'overview' ? data.Hosts : data.Total}
     page={data.Page} pageSize={query.pageSize} onChange={next => setQuery({ ...query, ...next })} />;
   return <div className={s.page}>
@@ -250,7 +264,18 @@ export function SecurityCenterPage() {
       {!settings && <div className={s.toolbar}>
         <div className={s.between}>
           <div className={s.row}>
-            <SegmentedTabs
+            {tab === 'bans' && <SegmentedTabs<'active' | 'bans'>
+              className={s.range}
+              idBase="security-ban-view"
+              ariaLabel={t('封禁记录', 'Ban records')}
+              activeTab={activeBans ? 'active' : 'bans'}
+              items={[
+                { id: 'active', label: <span className={s.tabLabel}>{t('当前封禁', 'Active bans')}{bans && <span>{bans.Total}</span>}</span> },
+                { id: 'bans', label: t('封禁历史', 'Ban history') },
+              ]}
+              onChange={changeBanView}
+            />}
+            {!activeBans && <SegmentedTabs
               className={s.range}
               idBase="security-days"
               ariaLabel={t('时间范围', 'Window')}
@@ -261,19 +286,21 @@ export function SecurityCenterPage() {
                 { id: '30', label: t('近 30 天', '30 days') },
               ]}
               onChange={days => setQuery({ ...query, days: Number(days), page: 1 })}
-            />
+            />}
             {tab === 'overview' && data && !demo && <small>
               {t('概览缓存 30 秒 · ', 'Overview cached for 30s · ')}{new Date(data.Now * 1000).toLocaleTimeString()}
             </small>}
           </div>
           <div className={s.row}>
             <ToggleSwitch checked={auto} onChange={setAuto} label={t('自动刷新 · 15 秒', 'Auto refresh · 15s')} />
-            <Button variant="secondary" size="sm" loading={loading} onClick={refresh}>
-              {!loading && <IconRefreshCw size={15} />}{t('刷新', 'Refresh')}
+            <Button variant="secondary" size="sm" loading={refreshing} onClick={refresh}>
+              {!refreshing && <IconRefreshCw size={15} />}{t('刷新', 'Refresh')}
             </Button>
           </div>
         </div>
-        {tab !== 'overview' && <form className={s.filters} onSubmit={e => {
+        {tab !== 'overview' && !activeBans && <form className={[
+          s.filters, tab === 'audit' ? s.auditFilters : tab === 'bans' ? s.banFilters : '',
+        ].join(' ')} onSubmit={e => {
           e.preventDefault();
           setQuery({ ...query, ...filters, source: filters.source.trim(), path: filters.path.trim(), page: 1 });
         }}>
@@ -294,26 +321,40 @@ export function SecurityCenterPage() {
             ariaLabel={t('事件类型', 'Type')}
             options={[
               { value: '', label: t('全部类型', 'All types') },
-              ...Object.entries(names).map(([value, label]) => ({ value, label })),
+              ...Object.entries(names)
+                .filter(([kind]) => tab !== 'bans' || ['ban', 'unban', 'failure', 'pending'].includes(kind))
+                .map(([value, label]) => ({ value, label })),
             ]}
             onChange={kind => setFilters({ ...filters, kind })}
           />
+          {tab === 'audit' && <Select
+            value={filters.operation}
+            ariaLabel={t('操作类型', 'Operation')}
+            options={[
+              { value: '', label: t('全部操作', 'All operations') },
+              ...Object.entries(operations).map(([value, label]) => ({ value, label })),
+            ]}
+            onChange={operation => setFilters({ ...filters, operation })}
+          />}
           <Input
             aria-label={t('路径 / 原因', 'Path / reason')}
             placeholder={t('路径 / 原因', 'Path / reason')}
             value={filters.path}
             onChange={e => setFilters({ ...filters, path: e.target.value })}
           />
-          <Input
+          {tab !== 'bans' && <Input
             aria-label={t('状态码', 'Status')}
             placeholder={t('状态码', 'Status')}
             inputMode="numeric"
             value={filters.status}
             onChange={e => setFilters({ ...filters, status: e.target.value.trim() })}
-          />
+          />}
           <div className={s.actions}>
             <Button type="submit" size="sm"><IconSearch size={15} />{t('筛选', 'Filter')}</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => changeTab(tab)}>
+            <Button type="button" size="sm" variant="secondary" onClick={() => {
+              setFilters(empty);
+              setQuery({ ...query, ...empty, page: 1 });
+            }}>
               <IconRotateCcw size={15} />{t('重置', 'Reset')}
             </Button>
           </div>
@@ -355,7 +396,7 @@ export function SecurityCenterPage() {
         {actionError && <div role="alert">{t('解禁未确认，请检查宿主机名单。', 'Unconfirmed. Check the host bans.')}</div>}
       </div>
     </section>}
-    {!settings && data && tab === 'bans' && <section className={s.panel}>
+    {!settings && data && activeBans && <section className={s.panel}>
       <div className={s.between}>
         <h3>{t('当前封禁 · 专属 Jail', 'Active bans · dedicated jails')}</h3>
         <div className={s.row}>
@@ -383,9 +424,9 @@ export function SecurityCenterPage() {
       {bans?.ReasonsUnavailable && <div role="alert">{t('暂时无法读取封禁原因，当前名单仍可用。', 'Reasons unavailable. The live ban list is still available.')}</div>}
       {actionError && <div role="alert">{t('操作未确认，请检查保护名单、桥接和实时封禁状态。', 'Unconfirmed. Check the allowlist, bridge and current bans.')}</div>}
       {data.Bridge && bans && <div className={s.scroll}><table>
-        <thead><tr><th>IP</th><th>Jail</th><th>{t('最近封禁原因', 'Last ban reason')}</th><th>{t('到期时间（宿主机）', 'Expires (host time)')}</th><th>{t('操作', 'Actions')}</th></tr></thead>
+        <thead><tr><th>IP</th><th>{t('归属地', 'Region')}</th><th>Jail</th><th>{t('最近封禁原因', 'Last ban reason')}</th><th>{t('到期时间（宿主机）', 'Expires (host time)')}</th><th>{t('操作', 'Actions')}</th></tr></thead>
         <tbody>{bans.Bans.map(b => <tr key={b.IP + b.Jail}>
-          <td>{b.IP}</td><td>{b.Jail}</td>
+          <td>{b.IP}</td><td>{b.Region || '—'}</td><td>{b.Jail}</td>
           <td className={s.reason}>{b.Reason || '—'}</td><td>{b.Jail === 'permanent' ? t('永久', 'Permanent') : b.Until || '—'}</td>
           <td><Button size="xs" variant="secondary" disabled={!live} onClick={() => void unban(b.IP)}>{t('解禁', 'Unban')}</Button></td>
         </tr>)}</tbody>
@@ -393,15 +434,17 @@ export function SecurityCenterPage() {
       {data.Bridge && bans && <Pager t={t} loading={banLoading || busy} total={bans.Total}
         page={bans.Page} pageSize={banPage.pageSize} onChange={setBanPage} />}
     </section>}
-    {!settings && data && tab !== 'overview' && <section className={s.panel}>
+    {!settings && data && tab !== 'overview' && !activeBans && <section className={s.panel}>
       <h3>{tab === 'bans' ? t('封禁历史', 'Ban history') : tabs[tab]}</h3>
-      {tab === 'audit' && <small>{t('按访问日志和操作结果记录。管理写请求仅表示返回 2xx，共享密钥无法区分个人。', 'Write requests indicate a 2xx response. Shared keys do not identify individual administrators.')}</small>}
+      {tab === 'audit' && <small>{t('按请求方法和接口记录。读取配置也可能是自动刷新。状态码仅反映接口响应，共享密钥无法区分个人。', 'Method and endpoint identify the request. Configuration reads include refreshes. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
       <div className={s.scroll}><table>
-        <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'), t('事件', 'Event'),
+        <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'),
+          ...(tab === 'audit' ? [t('操作', 'Operation')] : []), t('事件', 'Event'),
           t('请求 / 原因', 'Request / reason'), t('状态码', 'Status')].map(v => <th key={v}>{v}</th>)}</tr></thead>
         <tbody>{data.Events?.map(e => <tr key={e.ID}>
           <td>{new Date(e.At * 1000).toLocaleString()}</td><td>{e.Source}</td>
           <td>{e.IP || '—'}{e.Peer && <div><small>{t('操作对端 ', 'Operator peer ')}{e.Peer}</small></div>}</td><td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
+          {tab === 'audit' && <td>{e.Operation ? operations[e.Operation] ?? '—' : '—'}</td>}
           <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
             ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
           <td>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</td><td>{e.Status || '—'}</td>

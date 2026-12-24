@@ -4,7 +4,7 @@ import { IconCheck, IconChevronLeft, IconEye, IconPlus, IconRefreshCw, IconTrash
 import { Input } from '@/components/ui/Input';
 import { SegmentedTabs } from '@/components/ui/SegmentedTabs';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { labels, type Board, type Config, type Fail2banState, type Preview, type Source, type Translate } from './security';
+import { labels, operationLabels, type Board, type Config, type Fail2banState, type Preview, type Source, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 interface Props {
@@ -69,10 +69,10 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     error: t('请检查管理连接后重试。', 'Check the management connection and retry.'),
   };
   const ready = state === 'ready';
-  // 只根据配置草稿显示可参与规则的来源，无法从文件名推断实际受保护的站点。
+  // 只有可信的 CPA 来源可触发封禁，面板对端可能是网关。
   const trusted = cfg.Sources.filter(src => src.Enabled && src.Trusted && src.Kind !== 'panel');
   const coverage = cfg.Rules.map(rule => {
-    const sources = trusted.filter(src => rule.Kind === 'scan' ? !src.ExcludeScans : !src.ScanOnly);
+    const sources = rule.Kind === 'scan' ? trusted.filter(src => !src.ExcludeScans) : trusted;
     const enabled = cfg.Mode === 'protect' && ready && !board.CollectionPaused && rule.Enabled && sources.length > 0;
     const detail = !rule.Enabled ? t('规则已关闭', 'Rule off')
       : !sources.length ? t('无可信来源', 'No trusted source')
@@ -80,17 +80,24 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     return { ...rule, enabled, detail };
   });
   const kinds = labels(t);
-  const sourceNames = { api: 'CPA API', panel: 'CPAMP', cpa: 'CPA main.log', npm: 'NPM access.log' };
+  const operations = operationLabels(t);
+  const disabled = cfg.DisabledOperations ?? [];
+  // 仅在保存时提交停用项，不改动已记录的事件或安全规则。
+  const setOperation = (op: string, checked: boolean) => {
+    set({ ...cfg, DisabledOperations: checked ? disabled.filter(key => key !== op) : [...disabled, op] });
+  };
+  const sourceNames = { api: 'CPA API', panel: 'CPAMP', cpa: 'CPA main.log' };
   const modes = { off: t('关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
   const update = (index: number, change: Partial<Source>) => {
     setResult('');
     set({ ...cfg, Sources: cfg.Sources.map((src, i) => i === index ? { ...src, ...change } : src) });
   };
-  const add = (Kind: 'npm' | 'cpa') => {
-    const src = {
-      Kind, Name: Kind.toUpperCase() + ' ' + (cfg.Sources.length + 1),
+  // 额外的 CPA 日志文件默认仅观察，需单独确认来源。
+  const addFile = () => {
+    const src: Source = {
+      Kind: 'cpa', Name: 'CPA ' + (cfg.Sources.length + 1),
       Zone: 'Asia/Shanghai', Enabled: true, Trusted: false, History: false,
-      Paths: [], Interval: 15, ScanOnly: Kind === 'npm',
+      Paths: [], Interval: 15,
     };
     set({ ...cfg, Sources: [...cfg.Sources, src] });
     setPaths([...paths, '']);
@@ -196,14 +203,14 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
           <small>{rule.detail}</small>
         </div>)}
         <small>{t(
-          'CPAMP 内部日志仅供审计。保护面板登录时，请单独接入该站点的 NPM 日志，关闭「仅探测事件」，核实真实客户端 IP 后再设为可信。',
-          'Internal CPAMP logs are audit-only. For panel logins, add the site’s NPM log, disable Scans only and verify client IPs before trusting it.'
+          'CPAMP 内部日志仅供审计，记录的地址可能是代理或网关。面板登录失败不会触发自动封禁。',
+          'CPAMP logs are audit-only and may show a proxy or gateway address. Panel login failures cannot trigger automatic bans.'
         )}</small>
       </div>
       <h3>{t('日志来源', 'Log sources')}</h3>
-      <small>{t('每个来源独立计数。CPA API 与同一服务的文件二选一。NPM 仅采集探测时，可在对应 CPA 来源排除探测，避免重复。', 'Counts are per source. Choose API or files for the same CPA. For overlapping logs use scans only on NPM and exclude scans on the corresponding CPA.')}</small>
+      <small>{t('CPA API 和 CPAMP 审计无需挂载日志目录。同一 CPA 请选择 API 或文件其中一种，避免重复计数。', 'CPA API and CPAMP audit require no log mounts. Choose either API or files per CPA to avoid duplicate counts.')}</small>
       {cfg.Sources.map((src, i) => {
-        const file = src.Kind === 'cpa' || src.Kind === 'npm';
+        const file = src.Kind === 'cpa';
         const h = board.Health[src.Name];
         return <article className={s.source} key={i}>
           <div className={s.between}>
@@ -230,16 +237,14 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
               value={src.Zone} onChange={e => update(i, { Zone: e.target.value, Trusted: false, Binding: undefined })} />}
           </div>
           {file && <textarea rows={2} aria-label={t('日志相对路径', 'Log paths')} value={paths[i]}
-            placeholder={src.Kind === 'npm' ? 'npm/proxy-host-*_access.log' : 'cpa/main*.log'}
+            placeholder="cpa/main*.log"
             onChange={e => {
               setPaths(paths.map((v, j) => j === i ? e.target.value : v));
               update(i, { Trusted: false });
             }} />}
           {src.Kind !== 'panel' && <div className={s.switches}>
-            {src.Kind === 'npm' && <ToggleSwitch label={t('仅探测事件', 'Scans only')}
-              checked={src.ScanOnly} onChange={ScanOnly => update(i, { ScanOnly, Trusted: false })} />}
-            {(src.Kind === 'api' || src.Kind === 'cpa') && <ToggleSwitch label={t('排除探测事件', 'Exclude scans')}
-              checked={!!src.ExcludeScans} onChange={ExcludeScans => update(i, { ExcludeScans, Trusted: false })} />}
+            <ToggleSwitch label={t('排除探测事件', 'Exclude scans')}
+              checked={!!src.ExcludeScans} onChange={ExcludeScans => update(i, { ExcludeScans, Trusted: false })} />
             <ToggleSwitch label={t('首次导入历史', 'Import on first read')}
               checked={src.History} onChange={History => update(i, { History })} />
             <ToggleSwitch
@@ -262,11 +267,35 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
         </article>;
       })}
       <div className={s.row}>
-        <Button variant="secondary" size="sm" onClick={() => add('npm')}><IconPlus size={15} />NPM</Button>
-        <Button variant="secondary" size="sm" onClick={() => add('cpa')}><IconPlus size={15} />CPA main.log</Button>
+        <Button variant="secondary" size="sm" onClick={addFile}><IconPlus size={15} />CPA main.log</Button>
         <small>{t('相对日志根目录，每行一个 .log 文件，文件名支持 *。', 'One .log path per line, relative to the log root. * matches filenames.')}</small>
       </div>
       {result && <div role="status">{result}</div>}
+      <div className={s.source}>
+        <div className={s.between}>
+          <h3>{t('操作日志', 'Operation logging')}</h3>
+          <div className={s.row}>
+            <Button size="xs" variant="secondary" onClick={() => set({ ...cfg, DisabledOperations: [] })}>
+              {t('全选', 'Select all')}
+            </Button>
+            <Button size="xs" variant="secondary" onClick={() => set({ ...cfg, DisabledOperations: Object.keys(operations) })}>
+              {t('全不选', 'Select none')}
+            </Button>
+          </div>
+        </div>
+        <small>{t(
+          '在「管理审计」查看。保存后仅记录勾选的操作，历史记录不变。管理 401/403、安全设置和封禁操作仍单独留痕。',
+          'Review in Admin audit. Selections apply to new records only. Admin 401/403, security settings and ban actions remain logged.'
+        )}</small>
+        <div className={s.operations}>
+          {Object.entries(operations).map(([op, label]) => <ToggleSwitch key={op} label={label}
+            checked={!disabled.includes(op)} onChange={checked => setOperation(op, checked)} />)}
+        </div>
+        <small>{t(
+          '读取配置包括密钥验证和自动刷新。仅记录请求方法、固定路径和状态等信息，不保存参数、密钥或正文。',
+          'Configuration reads include key checks and refreshes. Requests are logged without query strings, secrets or bodies.'
+        )}</small>
+      </div>
       <h3>{t('规则与保护名单', 'Rules and allowlist')}</h3>
       {cfg.Rules.map((rule, i) => {
         const patch = (change: Partial<typeof rule>) =>
@@ -283,7 +312,11 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
         '管理认证仅对读取配置的 GET 请求计数。主验证失败后 2 秒内紧邻的备用验证合并计数，验证成功重置同来源、同 IP 的失败窗口。其他管理 401 单独统计，达到阈值仅告警。',
         'Only config GETs count. An immediate fallback within 2s counts with the first failure. Success resets that source and IP. Other admin 401s are counted separately for alerts only.'
       )}</small>
-      <small>{t('模型 401 可能来自上游。无法确认原因时请保持关闭。代理节点、共享出口、管理地址务必加入保护名单。', 'Model 401 may originate upstream. Leave disabled if uncertain. Allowlist management IPs, proxies and shared exits.')}</small>
+      <small>{t(
+        '模型列表规则只统计 GET /v1/models 返回的 401，其他模型接口的 401 仅记录。启用前请确认模型列表由 CPA 本地提供。',
+        'Only GET /v1/models 401s count. Other model 401s are logged only. Enable this rule only if CPA serves the model list locally.'
+      )}</small>
+      <small>{t('请将管理员地址、代理节点和共享出口加入保护名单。', 'Allowlist management IPs, proxies and shared exits.')}</small>
       <textarea aria-label={t('保护名单', 'Allowlist')} rows={3} value={allow} onChange={e => setAllow(e.target.value)} placeholder={t('保护名单，每行一个 IP 或 CIDR', 'Allowlist, one IP or CIDR per line')} />
     </fieldset>
     {error && <div role="alert">{error}</div>}

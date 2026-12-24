@@ -58,7 +58,7 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 		days = 1
 	}
 	cache := q.Get("tab") == "overview"
-	for _, key := range []string{"source", "ip", "kind", "status", "path"} {
+	for _, key := range []string{"source", "ip", "kind", "status", "path", "operation"} {
 		if q.Get(key) != "" {
 			cache = false
 		}
@@ -142,13 +142,13 @@ func (s *Service) cachedOverview(ctx context.Context, days int64, q url.Values) 
 	}
 }
 
-const suspectFilter = " AND (kind IN ('auth','denied','scan','model') OR risk=1)"
+const suspectFilter = " AND (kind IN ('auth','denied','scan','model','model_list') OR risk=1)"
 
-// 概览和翻页共用相同筛选条件，字段仅来自固定列表。
+// 操作按采集时写入的固定标识精确筛选，在计数和分页前应用。
 func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	where := "at>=? AND at<=?"
 	args := []any{d.Since, d.Now}
-	for _, col := range []string{"source", "ip", "kind", "status", "path"} {
+	for _, col := range []string{"source", "ip", "kind", "status", "path", "operation"} {
 		if val := q.Get(col); val != "" {
 			if col == "path" && (q.Get("tab") == "bans" || q.Get("tab") == "audit") {
 				where += " AND (path=? OR reason=?)"
@@ -161,7 +161,7 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	}
 	switch q.Get("tab") {
 	case "audit":
-		where += " AND kind IN ('auth','denied','access','change','settings','ban','unban','failure','pending')"
+		where += " AND kind IN ('auth','denied','access','change','request_error','settings','ban','unban','failure','pending')"
 	case "bans":
 		where += " AND kind IN ('ban','unban','failure','pending')"
 	case "events":
@@ -193,13 +193,17 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 	return items, rows.Err()
 }
 
-// 分区统计固定取前 50 个可疑 IP，避免翻页改变分布或对全部地址做离线查询。
+// 事件直接读取操作标识，地区统计只取前 50 个可疑 IP。
 func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Dashboard, error) {
 	d := Dashboard{Now: time.Now().Unix(), Step: 3600}
 	if days > 1 {
 		d.Step = 86400
 	}
 	d.Since = d.Now - days*86400
+	// 当前封禁由桥接单独分页，此处只需面板配置和健康状态，不查历史总数和明细。
+	if q.Get("tab") == "active" {
+		return d, nil
+	}
 	where, args := d.eventFilter(q)
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE "+where, args...).Scan(&d.Total); err != nil {
 		return d, err
@@ -258,14 +262,14 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 	}
 	page, size := pagination(q, d.Total)
 	d.Page = page
-	rows, err := s.db.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason FROM events WHERE "+where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
 	if err != nil {
 		return d, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var e Event
-		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason); err != nil {
+		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason, &e.Operation); err != nil {
 			return d, err
 		}
 		d.Events = append(d.Events, e)

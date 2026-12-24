@@ -13,19 +13,20 @@ import (
 )
 
 type Config struct {
-	Mode    string
-	Days    int
-	Allow   []string
-	Sources []Source
-	Rules   []Rule
+	Mode               string
+	Days               int
+	Allow              []string
+	Sources            []Source
+	Rules              []Rule
+	DisabledOperations []string
 }
 
 type Source struct {
-	Name, Kind, Zone, Binding           string
-	ExcludeScans                        bool
-	Enabled, Trusted, History, ScanOnly bool
-	Interval                            int
-	Paths                               []string
+	Name, Kind, Zone, Binding string
+	ExcludeScans              bool
+	Enabled, Trusted, History bool
+	Interval                  int
+	Paths                     []string
 }
 
 type Rule struct {
@@ -34,7 +35,10 @@ type Rule struct {
 	Count, Seconds int
 }
 
-// 默认关闭，只有经过管理员核实来源的日志才允许触发自动封禁。
+// 只允许模型列表的 GET 401 参与阈值判断，其他模型接口可能透传上游状态。
+var modelListRule = Rule{"model_list", false, 20, 300}
+
+// 默认关闭。新配置按 CPA 的五次管理认证失败阈值设置，已有配置沿用保存值。
 func defaults() Config {
 	return Config{
 		Mode: "off", Days: 30, Allow: []string{},
@@ -42,16 +46,18 @@ func defaults() Config {
 			{Name: "CPA", Kind: "api", Zone: "Asia/Shanghai", Enabled: true, Interval: 30, Paths: []string{}},
 			{Name: "CPAMP", Kind: "panel", Enabled: true, Interval: 5, Paths: []string{}},
 		},
-		Rules: []Rule{{"auth", true, 10, 300}, {"scan", true, 10, 60}, {"model", false, 30, 300}},
+		Rules: []Rule{{"auth", true, 5, 300}, {"scan", true, 10, 60}, modelListRule},
 	}
 }
 
+const maxSourceInterval = 3600
+
 var namePattern = regexp.MustCompile(`^[\pL\pN_ .-]{1,48}$`)
 
-// 路径相对于运维挂载的日志根目录，通配符仅允许在文件名中使用。
+// 仅允许 CPA API、CPA 日志文件和面板审计，文件路径相对于挂载的日志根目录。
 func (src Source) validate() error {
 	if !namePattern.MatchString(src.Name) || strings.TrimSpace(src.Name) == "" || (src.Name == "System" || src.Name == "Storage" || src.Name == "Fail2ban") ||
-		src.Interval < 5 || src.Interval > 3600 {
+		src.Interval < 5 || src.Interval > maxSourceInterval {
 		return errors.New("invalid source name or interval")
 	}
 	switch src.Kind {
@@ -59,14 +65,14 @@ func (src Source) validate() error {
 		if _, err := time.LoadLocation(src.Zone); err != nil || src.Zone == "" || src.Zone == "Local" {
 			return errors.New("invalid CPA timezone")
 		}
-	case "panel", "npm":
+	case "panel":
+		if src.ExcludeScans || src.Trusted {
+			return errors.New("invalid source options")
+		}
 	default:
 		return errors.New("invalid source type")
 	}
-	if (src.ExcludeScans && src.Kind != "api" && src.Kind != "cpa") || (src.ScanOnly && src.Kind != "npm") || (src.Kind == "panel" && src.Trusted) {
-		return errors.New("invalid source options")
-	}
-	files := src.Kind == "cpa" || src.Kind == "npm"
+	files := src.Kind == "cpa"
 	if files != (len(src.Paths) > 0) || len(src.Paths) > 16 {
 		return errors.New("invalid file count")
 	}
@@ -80,11 +86,21 @@ func (src Source) validate() error {
 	return nil
 }
 
-// 限定规则、来源及白名单，防止重复订阅同一个管理接口。
+// 限定规则、来源、审计开关及白名单，旧配置未指定关闭项时沿用原有采集范围。
 func (c Config) validate() error {
 	if (c.Mode != "off" && c.Mode != "observe" && c.Mode != "protect") || c.Days < 1 || c.Days > 365 ||
 		len(c.Sources) > 24 || len(c.Allow) > 256 || len(c.Rules) != 3 {
 		return errors.New("invalid settings")
+	}
+	allowed := map[string]bool{"other_read": true, "other_write": true}
+	for _, op := range operationRoutes {
+		allowed[op] = true
+	}
+	for _, op := range c.DisabledOperations {
+		if !allowed[op] {
+			return errors.New("unknown or duplicate audit operation")
+		}
+		delete(allowed, op)
 	}
 	names := map[string]bool{}
 	paths := map[string]bool{}
@@ -107,7 +123,7 @@ func (c Config) validate() error {
 	}
 	seen := map[string]bool{}
 	for _, r := range c.Rules {
-		if (r.Kind != "auth" && r.Kind != "scan" && r.Kind != "model") || seen[r.Kind] ||
+		if (r.Kind != "auth" && r.Kind != "scan" && r.Kind != modelListRule.Kind) || seen[r.Kind] ||
 			r.Count < 2 || r.Count > 10000 || r.Seconds < 5 || r.Seconds > 86400 {
 			return errors.New("invalid rule")
 		}

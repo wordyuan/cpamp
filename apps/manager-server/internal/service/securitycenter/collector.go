@@ -150,12 +150,12 @@ func (s *Service) pollAPI(ctx context.Context, c *Config, src Source, preview bo
 	return stats, errOversized
 }
 
-// 时间统一为 Unix 秒。日志无法验证来源时只做观察。
+// 按 CPA 日志时区解析，未验证的来源只做观察。
 func (src Source) parse(lines []string) []Event {
 	zone, _ := time.LoadLocation(src.Zone)
 	var events []Event
 	for _, line := range lines {
-		if e, ok := parseLine(line, src.Kind == "npm", zone); ok && (!src.ScanOnly || e.Kind == "scan") && (!src.ExcludeScans || e.Kind != "scan") {
+		if e, ok := parseLine(line, zone); ok && (!src.ExcludeScans || e.Kind != "scan") {
 			e.Source, e.Eligible = src.Name, src.Trusted
 			events = append(events, e)
 		}

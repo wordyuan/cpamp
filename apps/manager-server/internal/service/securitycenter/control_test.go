@@ -68,7 +68,7 @@ func TestSecurityCenterBridgeRules(t *testing.T) {
 	s.socket = socket
 	c := defaults()
 	c.Mode = "protect"
-	c.Sources = []Source{{Kind: "npm", Name: "CPA", Paths: []string{"access.log"}, Interval: 10, Enabled: true, Trusted: true}}
+	c.Sources = []Source{{Kind: "cpa", Zone: "UTC", Name: "CPA", Paths: []string{"main.log"}, Interval: 10, Enabled: true, Trusted: true}}
 	if err = s.Save(ctx, c, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -181,16 +181,17 @@ func TestSecurityCenterRotationAndScanFilter(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	s.root = dir
-	src := Source{Name: "Proxy", Kind: "npm", Enabled: true, Interval: 5, ScanOnly: true, Paths: []string{"access.log"}}
+	src := Source{Name: "CPA", Kind: "cpa", Zone: "UTC", Enabled: true, Interval: 5, Paths: []string{"main.log"}}
 	c := defaults()
 	c.Mode = "observe"
 	c.Sources = []Source{src}
 	if err = s.Save(ctx, c, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, "access.log")
-	line := "[" + time.Now().UTC().Format("02/Jan/2006:15:04:05 -0700") + `] - 404 404 - GET https host "/.env" [Client 8.8.8.8]` + "\n"
-	other := strings.NewReplacer("404", "401", "/.env", "/v0/management/config").Replace(line)
+	file := filepath.Join(dir, "main.log")
+	auth := strings.Replace(sample, "2026-12-23 13:48:41", time.Now().UTC().Format("2006-01-02 15:04:05"), 1) + "\n"
+	line := strings.NewReplacer("401 |", "404 |", "/v0/management/config", "/.env").Replace(auth)
+	other := strings.Replace(line, "/.env", "/ordinary", 1)
 	poll := func(body string) {
 		if err = os.WriteFile(file, []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -251,7 +252,8 @@ func TestSecurityCenterOldBanRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec(strings.Replace(schema, ", reason TEXT NOT NULL DEFAULT ''", "", 1)); err != nil {
+	legacy := strings.NewReplacer(", reason TEXT NOT NULL DEFAULT ''", "", ", operation TEXT NOT NULL DEFAULT ''", "").Replace(schema)
+	if _, err = db.Exec(legacy); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec(insertEvent, time.Now().Unix(), "System", "ban", "8.8.8.8", "ban", "manual/manual", 0, false, 0, "peer"); err != nil {
@@ -266,7 +268,7 @@ func TestSecurityCenterOldBanRecords(t *testing.T) {
 	}
 	defer s.Close()
 	d, err := s.Board(context.Background(), url.Values{"tab": {"bans"}})
-	if err != nil || len(d.Events) != 1 || d.Events[0].Reason != "" {
+	if err != nil || len(d.Events) != 1 || d.Events[0].Reason != "" || d.Events[0].Operation != "" {
 		t.Fatal(d, err)
 	}
 }

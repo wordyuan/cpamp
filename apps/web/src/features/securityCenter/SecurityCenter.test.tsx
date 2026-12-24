@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
+import { isDemoMode } from '@/features/demo/demoMode';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { SecurityCenterPage } from './SecurityCenterPage';
@@ -20,18 +21,74 @@ vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
   usePanelFeatureAvailability: () => ({ managerServiceBase: '/demo' }),
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' } }) }));
-vi.mock('@/features/demo/demoMode', () => ({ isDemoMode: () => true }));
+vi.mock('@/features/demo/demoMode', () => ({ isDemoMode: vi.fn(() => true) }));
 
 describe('SecurityCenter', () => {
   it('filters before paging and separates security events from ban history', () => {
     const q = { ...empty, tab: 'events' as const, days: 30, page: 1, pageSize: 10 };
     const page = demoBoard(q);
+    expect(page.Config.Sources.map(src => src.Kind)).toEqual(['api', 'panel']);
+    expect(demoBoard({ ...q, kind: 'scan' }).Events?.[0].Source).toBe('CPA');
     expect(page.Events).toHaveLength(10);
+    expect(page.Config.Rules[2]).toEqual({ Kind: 'model_list', Enabled: false, Count: 20, Seconds: 300 });
+    expect(page.Events).toContainEqual(expect.objectContaining({ Kind: 'model_list', Path: '/v1/models' }));
+    expect(page.Events).toContainEqual(expect.objectContaining({ Kind: 'model', Path: '/v1/responses', Risk: false }));
     expect(page.Events?.some(v => v.Kind === 'ban')).toBe(false);
     const ip = '192.0.2.15';
     expect(demoBoard({ ...q, ip, page: 2 }).Events?.every(v => v.IP === ip)).toBe(true);
     expect(demoBoard({ ...q, tab: 'bans' }).Events?.every(v => v.Kind === 'ban')).toBe(true);
     expect(demoBoard({ ...q, ip: '127.0.0.1' }).Total).toBe(0);
+  });
+
+  it('saves operation selections without changing security rules or the original board', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    const save = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
+          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} />);
+      });
+      const download = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '下载凭证')!;
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      expect(download().props.checked).toBe(true);
+      await act(async () => button('全不选').props.onClick());
+      expect(download().props.checked).toBe(false);
+      await act(async () => button('全选').props.onClick());
+      await act(async () => download().props.onChange(false));
+      expect(board.Config.DisabledOperations).toBeUndefined();
+      await act(async () => button('保存设置').props.onClick());
+      expect(save.mock.calls[0][0]).toMatchObject({ DisabledOperations: ['files_download'], Rules: board.Config.Rules });
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('filters admin audit by the stored operation and shows its HTTP outcome', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-audit' }).props.onClick());
+      const operation = view.root.findAllByType(Select).find(v => v.props.ariaLabel === '操作类型')!;
+      await act(async () => operation.props.onChange('yaml_write'));
+      await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+      const rows = view.root.findByType('tbody').findAllByType('tr');
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        const cells = row.findAllByType('td');
+        expect(cells[4].children).toContain('保存配置文件');
+        expect(cells[5].children).toContain('管理请求失败');
+        expect(cells[7].children).toContain('500');
+      }
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
   });
 
   it('checks Fail2ban independently of the collection mode and recovers on recheck', async () => {
@@ -65,10 +122,10 @@ describe('SecurityCenter', () => {
     }
   });
 
-  it('shows draft coverage without treating internal logs or scans-only sources as login protection', async () => {
+  it('limits draft coverage to trusted CPA logs and honors the scan exclusion', async () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
     board.Config.Mode = 'protect';
-    board.Config.Sources[2].Trusted = true;
+    Object.assign(board.Config.Sources[0], { Trusted: true, Binding: 'verified', ExcludeScans: true });
     board.Health.CPA = { At: 1, Lines: 1, Matched: 0, Error: '', Skipped: 3, More: true };
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
@@ -79,16 +136,45 @@ describe('SecurityCenter', () => {
       });
       const output = () => JSON.stringify(view.toJSON());
       expect(output()).toContain('CPAMP 内部日志仅供审计');
+      expect(output()).not.toContain('NPM');
+      expect(output()).toContain('模型列表认证失败');
+      expect(output()).toContain('GET /v1/models');
+      expect(output()).toContain('其他模型接口的 401 仅记录');
+      expect(output()).not.toContain('仅探测事件');
       expect(output()).toContain('累计跳过超长行 3');
       expect(output()).toContain('满页，继续读取');
       expect(output()).toContain('无可信来源');
       expect(output().match(/可触发封禁/g)).toHaveLength(1);
-      const scans = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '仅探测事件')!;
+      const scans = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '排除探测事件')!;
       await act(async () => scans.props.onChange(false));
       expect(output()).not.toContain('可触发封禁');
       const trust = view.root.findAllByType(ToggleSwitch).filter(v => v.props.label === '已验证真实来源 IP，允许自动封禁');
-      await act(async () => trust[1].props.onChange(true));
+      expect(trust).toHaveLength(1);
+      await act(async () => trust[0].props.onChange(true));
       expect(output().match(/可触发封禁/g)).toHaveLength(2);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the full city and ISP when opening security events from a ranked IP', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const cells = () => view.root.findByType('tbody').findAllByType('tr')[0].findAllByType('td');
+      const address = cells()[0].findByType('button');
+      const ip = address.children[0];
+      const region = cells()[1];
+      expect(region.children).toContain('中国 · 广东省 · 深圳市');
+      expect(region.findByType('span').children).toContain('中国电信');
+      await act(async () => address.props.onClick());
+      const event = cells();
+      expect(event[2].children).toContain(ip);
+      expect(event[3].children).toContain('中国 · 广东省 · 深圳市');
+      expect(event[3].findByType('span').children).toContain('中国电信');
     } finally {
       await act(async () => view?.unmount());
       vi.unstubAllGlobals();
@@ -109,19 +195,71 @@ describe('SecurityCenter', () => {
       await act(async () => next(0).props.onClick());
       expect(rows(0)[0].findByType('button').children).not.toEqual(first);
       await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-bans' }).props.onClick());
-      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-days-30' }).props.onClick());
-      const sizes = () => view.root.findAllByType(Select).filter(v => v.props.ariaLabel === '每页条数');
-      await act(async () => sizes()[0].props.onChange('20'));
+      const switchTo = (id: string) => view.root.findByProps({ role: 'tab', id }).props.onClick();
+      expect(view.root.findAllByType('tbody')).toHaveLength(1);
+      expect(view.root.findAllByType('form')).toHaveLength(0);
+      expect(rows(0)[0].findAllByType('td')[1].children).toContain('中国 · 广东省 · 深圳市');
+      const size = () => view.root.findAllByType(Select).find(v => v.props.ariaLabel === '每页条数')!;
+      await act(async () => size().props.onChange('20'));
       expect(rows(0)).toHaveLength(20);
-      expect(rows(1)).toHaveLength(10);
       await act(async () => next(0).props.onClick());
       expect(rows(0)).toHaveLength(3);
       const last = rows(0)[0].findAllByType('td')[0].children;
-      await act(async () => next(1).props.onClick());
+      await act(async () => switchTo('security-ban-view-bans'));
+      expect(view.root.findAllByType('tbody')).toHaveLength(1);
+      expect(view.root.findAllByType('form')).toHaveLength(1);
+      expect(view.root.findAllByProps({ 'aria-label': '状态码' })).toHaveLength(0);
+      await act(async () => switchTo('security-days-30'));
+      expect(rows(0)).toHaveLength(10);
+      await act(async () => next(0).props.onClick());
+      const history = rows(0)[0].findAllByType('td')[2].children;
+      await act(async () => switchTo('security-ban-view-active'));
       expect(rows(0)[0].findAllByType('td')[0].children).toEqual(last);
       expect(rows(0)).toHaveLength(3);
+      await act(async () => switchTo('security-ban-view-bans'));
+      expect(rows(0)[0].findAllByType('td')[2].children).toEqual(history);
+      const reset = view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes('重置')))!;
+      await act(async () => reset.props.onClick());
+      expect(view.root.findByProps({ role: 'tab', id: 'security-ban-view-bans' }).props['aria-selected']).toBe(true);
     } finally {
       await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('loads history only on demand and cancels pending list requests when switching', async () => {
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Config.Mode = 'off';
+    const get = vi.mocked(axios.get).mockResolvedValue({ data: board });
+    const post = vi.mocked(axios.post).mockImplementation(() => new Promise(() => {}));
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const switchTo = (id: string) => view.root.findByProps({ role: 'tab', id }).props.onClick();
+      await act(async () => switchTo('security-tab-bans'));
+      const requests = () => get.mock.calls.map(call => call[1]?.params);
+      expect(requests()).toEqual([expect.objectContaining({ tab: 'overview' }), { tab: 'active' }]);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][1]).toMatchObject({ Action: 'list' });
+      const signal = post.mock.calls[0][2]?.signal;
+      expect(signal?.aborted).toBe(false);
+      await act(async () => switchTo('security-ban-view-bans'));
+      expect(signal?.aborted).toBe(true);
+      await act(async () => switchTo('security-days-7'));
+      expect(requests().slice(2)).toEqual([
+        expect.objectContaining({ tab: 'bans', days: 1 }),
+        expect.objectContaining({ tab: 'bans', days: 7 }),
+      ]);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => view?.unmount());
+      get.mockReset();
+      post.mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
       vi.unstubAllGlobals();
     }
   });
@@ -130,7 +268,9 @@ describe('SecurityCenter', () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
     board.Bridge = false;
     board.Config.Sources[0].Trusted = true;
-    board.Config.Sources[2].Trusted = true;
+    board.Config.Sources.push({
+      ...board.Config.Sources[0], Kind: 'cpa', Name: 'CPA files', Paths: ['cpa/main.log'],
+    });
     board.Health.CPA = { Error: 'binding_changed', At: 1, Lines: 0, Matched: 0 };
     const save = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -141,7 +281,7 @@ describe('SecurityCenter', () => {
       });
       expect(view.root.findByProps({ role: 'tab', id: 'security-mode-protect' }).props.disabled).toBe(true);
       await act(async () => view.root.findByProps({ 'aria-label': '日志相对路径' })
-        .props.onChange({ target: { value: 'proxy/a.log\nproxy/b.log' } }));
+        .props.onChange({ target: { value: 'cpa/a.log\ncpa/b.log' } }));
       expect(save).not.toHaveBeenCalled();
       const button = view.root.findAllByType('button').find(b =>
         b.findAllByType('span').some(v => v.children.includes('保存设置'))
@@ -150,7 +290,7 @@ describe('SecurityCenter', () => {
       const draft = save.mock.calls[0][0];
       expect(draft.Sources[0].Trusted).toBe(false);
       expect(draft.Sources[2].Trusted).toBe(false);
-      expect(draft.Sources[2].Paths).toEqual(['proxy/a.log', 'proxy/b.log']);
+      expect(draft.Sources[2].Paths).toEqual(['cpa/a.log', 'cpa/b.log']);
     } finally {
       await act(async () => view?.unmount());
       vi.unstubAllGlobals();
