@@ -81,7 +81,7 @@ describe('SecurityCenter', () => {
       expect(allow().props.value).toBe('192.0.2.11');
       expect(axios.put).not.toHaveBeenCalled();
       await act(async () => button('返回').props.onClick());
-      expect(get.mock.calls.at(-1)?.[1]?.params).toMatchObject({ tab: 'events', page: 1 });
+      expect(get.mock.calls[get.mock.calls.length - 1]?.[1]?.params).toMatchObject({ tab: 'events', page: 1 });
       await act(async () => tab('audit'));
       expect(button('清理记录')).toBeUndefined();
       await act(async () => button('安全设置').props.onClick());
