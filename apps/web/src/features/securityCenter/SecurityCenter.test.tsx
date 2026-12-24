@@ -40,6 +40,71 @@ describe('SecurityCenter', () => {
     expect(demoBoard({ ...q, ip: '127.0.0.1' }).Total).toBe(0);
   });
 
+  it('previews the panel proxy draft without saving or changing CPA trust', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    const save = vi.fn().mockResolvedValue(undefined);
+    const previewProxy = vi.fn().mockResolvedValue({ IP: '203.0.113.9', Peer: '172.24.0.1', State: 'forwarded' });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
+          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={previewProxy} />);
+      });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      const select = view.root.findAllByType(Select).find(v => v.props.ariaLabel === '客户端 IP 来源')!;
+      expect(select.props.value).toBe('');
+      await act(async () => select.props.onChange('X-Real-IP'));
+      const peers = view.root.findByProps({ placeholder: '192.0.2.10' });
+      await act(async () => peers.props.onChange({ target: { value: ' 172.24.0.1 ' } }));
+      await act(async () => button('试读客户端 IP').props.onClick());
+      expect(previewProxy).toHaveBeenCalledWith({ Header: 'X-Real-IP', Peers: ['172.24.0.1'] });
+      expect(JSON.stringify(view.toJSON())).toContain('203.0.113.9');
+      expect(save).not.toHaveBeenCalled();
+      await act(async () => peers.props.onChange({ target: { value: '172.24.0.2' } }));
+      expect(JSON.stringify(view.toJSON())).not.toContain('203.0.113.9');
+      await act(async () => button('保存设置').props.onClick());
+      expect(save.mock.calls[0][0].PanelProxy).toEqual({ Header: 'X-Real-IP', Peers: ['172.24.0.2'] });
+      expect(save.mock.calls[0][0].Sources).toEqual(board.Config.Sources);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('groups flagged rows around the panel IP and can show both original records', async () => {
+    const board = demoBoard({ ...empty, tab: 'events', days: 1, page: 1, pageSize: 10 });
+    const event = board.Events!.find(e => e.Operation === 'files_download')!;
+    board.Events = [
+      { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1', PossiblePanelID: 1 },
+      { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1' },
+    ];
+    board.Total = 2;
+    board.Bridge = false;
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    vi.mocked(axios.get).mockResolvedValue({ data: board });
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-events' }).props.onClick());
+      const rows = () => view.root.findByType('tbody').findAllByType('tr');
+      expect(rows()).toHaveLength(1);
+      expect(rows()[0].findAllByType('td')[2].children).toContain('203.0.113.9');
+      expect(view.root.findByType('details').findByType('small').children).toContain('172.22.0.1');
+      const toggle = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '折叠疑似转发 · 1')!;
+      await act(async () => toggle.props.onChange(false));
+      expect(rows()).toHaveLength(2);
+    } finally {
+      await act(async () => view?.unmount());
+      vi.mocked(axios.get).mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('saves operation selections without changing security rules or the original board', async () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
     const save = vi.fn().mockResolvedValue(undefined);
@@ -48,7 +113,7 @@ describe('SecurityCenter', () => {
     try {
       await act(async () => {
         view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
-          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} />);
+          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={vi.fn()} />);
       });
       const download = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '下载凭证')!;
       const button = (label: string) => view.root.findAllByType('button').find(b =>
@@ -101,7 +166,7 @@ describe('SecurityCenter', () => {
     try {
       await act(async () => {
         view = create(<Settings board={board} checkStatus={checkStatus} demo={false} t={zh => zh}
-          close={vi.fn()} save={vi.fn()} preview={vi.fn()} />);
+          close={vi.fn()} save={vi.fn()} preview={vi.fn()} previewProxy={vi.fn()} />);
       });
       const protect = () => view.root.findByProps({ id: 'security-mode-protect', role: 'tab' });
       const recheck = () => view.root.findAllByType('button').find(b =>
@@ -132,7 +197,7 @@ describe('SecurityCenter', () => {
     try {
       await act(async () => {
         view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('ready')} demo={false}
-          t={zh => zh} close={vi.fn()} save={vi.fn()} preview={vi.fn()} />);
+          t={zh => zh} close={vi.fn()} save={vi.fn()} preview={vi.fn()} previewProxy={vi.fn()} />);
       });
       const output = () => JSON.stringify(view.toJSON());
       expect(output()).toContain('CPAMP 内部日志仅供审计');
@@ -277,7 +342,7 @@ describe('SecurityCenter', () => {
     let view!: ReactTestRenderer;
     try {
       await act(async () => {
-        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} />);
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={vi.fn()} />);
       });
       expect(view.root.findByProps({ role: 'tab', id: 'security-mode-protect' }).props.disabled).toBe(true);
       await act(async () => view.root.findByProps({ 'aria-label': '日志相对路径' })
@@ -305,7 +370,7 @@ describe('SecurityCenter', () => {
     let view!: ReactTestRenderer;
     try {
       await act(async () => {
-        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={preview} />);
+        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')} demo={false} t={zh => zh} close={vi.fn()} save={save} preview={preview} previewProxy={vi.fn()} />);
       });
       const checkbox = (text: string) => view.root.findAllByType(ToggleSwitch)
         .find(toggle => toggle.props.label === text)!.findByType('input');

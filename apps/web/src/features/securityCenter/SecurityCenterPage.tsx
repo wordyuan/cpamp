@@ -17,7 +17,7 @@ import { demoBans, demoBoard, demoLookup } from './demo';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
-import { empty, labels, operationLabels, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
+import { empty, labels, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type SecurityEvent, type Tab, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 const initialPage = { page: 1, pageSize: 10 };
@@ -50,7 +50,7 @@ function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
   </div>;
 }
 
-// 操作筛选随其他条件提交给服务端，旧记录没有标识时不根据已归类的路径猜测操作。
+// 筛选和分页保留原始记录，疑似转发仅在当前页折叠，支持随时查看两侧的地址。
 export function SecurityCenterPage() {
   const { i18n } = useTranslation();
   const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
@@ -67,6 +67,7 @@ export function SecurityCenterPage() {
   const [bans, setBans] = useState<Bans>();
   const [settings, setSettings] = useState(false);
   const [auto, setAuto] = useState(false);
+  const [fold, setFold] = useState(true);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [bridgeError, setBridgeError] = useState(false);
@@ -172,7 +173,7 @@ export function SecurityCenterPage() {
   const mode = data?.Config.Mode;
   const modes = { off: t('已关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
   const names = labels(t);
-  const operations = operationLabels(t);
+  const operations = operationDetails(t);
   // 当前名单与历史共用主导航；历史沿用已有的 bans 查询参数。
   const tab = query.tab === 'active' ? 'bans' : query.tab;
   const changeTab = (next: Tab, address = '') => {
@@ -234,6 +235,10 @@ export function SecurityCenterPage() {
   const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
   const live = data?.Bridge && bans && !demo && !busy && !banLoading;
   const refreshing = loading || (showBans && banLoading);
+  const forwards = new Map<number, SecurityEvent>();
+  for (const event of data?.Events ?? []) {
+    if (event.PossiblePanelID) forwards.set(event.PossiblePanelID, event);
+  }
   const pager = data && <Pager t={t} loading={loading} total={tab === 'overview' ? data.Hosts : data.Total}
     page={data.Page} pageSize={query.pageSize} onChange={next => setQuery({ ...query, ...next })} />;
   return <div className={s.page}>
@@ -332,7 +337,7 @@ export function SecurityCenterPage() {
             ariaLabel={t('操作类型', 'Operation')}
             options={[
               { value: '', label: t('全部操作', 'All operations') },
-              ...Object.entries(operations).map(([value, label]) => ({ value, label })),
+              ...Object.entries(operations).map(([value, { label }]) => ({ value, label })),
             ]}
             onChange={operation => setFilters({ ...filters, operation })}
           />}
@@ -386,7 +391,7 @@ export function SecurityCenterPage() {
       {!settings && bridgeError && <div role="alert">{t('无法读取 Fail2ban，当前封禁状态未知。', 'Fail2ban unavailable. Ban status unknown.')}</div>}
     </section>
     {settings && data && <Settings board={data} t={t} demo={demo} save={async cfg => { await api.save(cfg); setStopError(false); setAuditWarning(false); }}
-      checkStatus={api.status} preview={api.preview} close={() => setSettings(false)} />}
+      checkStatus={api.status} preview={api.preview} previewProxy={api.previewProxy} close={() => setSettings(false)} />}
     {!settings && data && tab === 'overview' && <Overview key={query.days} data={data} pager={pager} bans={summary} t={t} inspect={address => changeTab('events', address)} />}
     {!settings && failed && !demo && <section className={s.panel}>
       <h3>{t('紧急解禁', 'Emergency unban')}</h3>
@@ -435,20 +440,39 @@ export function SecurityCenterPage() {
         page={bans.Page} pageSize={banPage.pageSize} onChange={setBanPage} />}
     </section>}
     {!settings && data && tab !== 'overview' && !activeBans && <section className={s.panel}>
-      <h3>{tab === 'bans' ? t('封禁历史', 'Ban history') : tabs[tab]}</h3>
+      <div className={s.between}>
+        <h3>{tab === 'bans' ? t('封禁历史', 'Ban history') : tabs[tab]}</h3>
+        {forwards.size > 0 && <ToggleSwitch checked={fold} onChange={setFold}
+          label={t('折叠疑似转发', 'Group possible forwards') + ' · ' + forwards.size} />}
+      </div>
+      {forwards.size > 0 && fold && <small>{t(
+        '本页同秒、同接口和状态的一对成功记录可能来自同一次转发。展开来源可查看 CPA 地址，分页和总数仍按原始记录计算。',
+        'Matching successful requests in the same second on this page may be related. Expand the source for CPA details. Page sizes and totals count original records.'
+      )}</small>}
       {tab === 'audit' && <small>{t('按请求方法和接口记录。读取配置也可能是自动刷新。状态码仅反映接口响应，共享密钥无法区分个人。', 'Method and endpoint identify the request. Configuration reads include refreshes. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
       <div className={s.scroll}><table>
         <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'),
           ...(tab === 'audit' ? [t('操作', 'Operation')] : []), t('事件', 'Event'),
           t('请求 / 原因', 'Request / reason'), t('状态码', 'Status')].map(v => <th key={v}>{v}</th>)}</tr></thead>
-        <tbody>{data.Events?.map(e => <tr key={e.ID}>
-          <td>{new Date(e.At * 1000).toLocaleString()}</td><td>{e.Source}</td>
-          <td>{e.IP || '—'}{e.Peer && <div><small>{t('操作对端 ', 'Operator peer ')}{e.Peer}</small></div>}</td><td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
-          {tab === 'audit' && <td>{e.Operation ? operations[e.Operation] ?? '—' : '—'}</td>}
-          <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
-            ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
-          <td>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</td><td>{e.Status || '—'}</td>
-        </tr>)}</tbody>
+        <tbody>{data.Events?.map(e => {
+          if (fold && e.PossiblePanelID) return null;
+          const upstream = fold && forwards.get(e.ID);
+          return <tr key={e.ID}>
+            <td>{new Date(e.At * 1000).toLocaleString()}</td>
+            <td>{upstream ? <details className={s.forward}>
+              <summary>{e.Source} + {upstream.Source} · {t('疑似转发', 'Possible forward')}</summary>
+              <small>{upstream.Source} · {upstream.IP} · {upstream.Region || '—'} {upstream.ISP} · {upstream.Status}</small>
+            </details> : e.Source}</td>
+            <td>{e.IP || '—'}{e.Peer && <div><small>
+              {e.Source === 'System' ? t('操作对端 ', 'Operator peer ') : t('代理对端 ', 'Proxy peer ')}{e.Peer}
+            </small></div>}</td>
+            <td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
+            {tab === 'audit' && <td>{e.Operation ? operations[e.Operation]?.label ?? '—' : '—'}</td>}
+            <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
+              ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
+            <td>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</td><td>{e.Status || '—'}</td>
+          </tr>;
+        })}</tbody>
       </table></div>
       {pager}
     </section>}

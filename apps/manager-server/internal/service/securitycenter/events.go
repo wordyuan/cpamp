@@ -1,7 +1,6 @@
 package securitycenter
 
 import (
-	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
@@ -19,6 +18,7 @@ type Event struct {
 	Operation                      string `json:",omitempty"`
 	Reason                         string `json:",omitempty"`
 	Eligible                       bool
+	PossiblePanelID                int64 `json:",omitempty"`
 }
 
 var (
@@ -165,7 +165,48 @@ func classify(at int64, rawIP, method, raw string, status int) (Event, bool) {
 	return e, true
 }
 
-// 请求结束后仅把限长字段放入有界队列。内部来源只记录对端，不信任外部传入的转发头。
+// 只接收可信直连代理覆盖写入的单一地址。多值、转发链和非法输入均回退至连接对端。
+func (p PanelProxy) resolve(r *http.Request) (client, peer, state string) {
+	addr, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || addr.Addr().Zone() != "" {
+		return "", "", "invalid_peer"
+	}
+	ip := addr.Addr().Unmap()
+	peer = ip.String()
+	if p.Header == "" {
+		return peer, peer, "direct"
+	}
+	for _, value := range p.Peers {
+		prefix, ok := proxyPrefix(value)
+		if !ok || !prefix.Contains(ip) {
+			continue
+		}
+		values := r.Header.Values(p.Header)
+		if len(values) == 0 {
+			return peer, peer, "missing"
+		}
+		if len(values) != 1 || len(values[0]) > 64 {
+			return peer, peer, "invalid"
+		}
+		from, err := netip.ParseAddr(strings.TrimSpace(values[0]))
+		if err != nil || from.Zone() != "" || !from.Unmap().IsGlobalUnicast() {
+			return peer, peer, "invalid"
+		}
+		return from.Unmap().String(), peer, "forwarded"
+	}
+	return peer, peer, "untrusted"
+}
+
+// Preview 使用当前请求试读未保存的代理策略，不返回原始头字段或改变采集状态。
+func (p PanelProxy) Preview(r *http.Request) (map[string]string, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	client, peer, state := p.resolve(r)
+	return map[string]string{"IP": client, "Peer": peer, "State": state}, nil
+}
+
+// 请求结束后按已保存的面板代理策略解析审计 IP，代理对端单独保存，面板事件不参与自动封禁。
 func (s *Service) Observe(r *http.Request, status int) {
 	if s == nil {
 		return
@@ -178,8 +219,8 @@ func (s *Service) Observe(r *http.Request, status int) {
 		if src.Kind != "panel" || !src.Enabled {
 			continue
 		}
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
+		host, peer, state := c.PanelProxy.resolve(r)
+		if host == "" {
 			return
 		}
 		ev, ok := classify(time.Now().Unix(), host, r.Method, r.URL.Path, status)
@@ -187,6 +228,9 @@ func (s *Service) Observe(r *http.Request, status int) {
 			return
 		}
 		ev.Source = src.Name
+		if state == "forwarded" {
+			ev.Peer = peer
+		}
 		select {
 		case s.inbox <- pending{c, ev}:
 		default:

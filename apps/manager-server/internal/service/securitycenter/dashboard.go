@@ -193,7 +193,48 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 	return items, rows.Err()
 }
 
-// 事件直接读取操作标识，地区统计只取前 50 个可疑 IP。
+// 只标记同页、同秒、固定接口一对一的成功请求，不改变原始列表、分页总数或防护计数。
+// 没有共享请求 ID，认证失败、风险事件、并发歧义和不同公网来源均不折叠。
+func markPossibleForwards(events []Event, sources []Source) {
+	kinds := make(map[string]string)
+	for _, src := range sources {
+		kinds[src.Name] = src.Kind
+	}
+	type key struct {
+		at                      int64
+		method, path, operation string
+		status                  int
+	}
+	groups := make(map[key][]*Event)
+	for i := range events {
+		e := &events[i]
+		if e.Operation == "" || e.Operation == "other_read" || e.Operation == "other_write" ||
+			(e.Kind != "access" && e.Kind != "change") || e.Status < 200 || e.Status >= 300 {
+			continue
+		}
+		k := key{e.At, e.Method, e.Path, e.Operation, e.Status}
+		groups[k] = append(groups[k], e)
+	}
+	for _, group := range groups {
+		if len(group) != 2 {
+			continue
+		}
+		panel, upstream := group[0], group[1]
+		if kinds[upstream.Source] == "panel" {
+			panel, upstream = upstream, panel
+		}
+		kind := kinds[upstream.Source]
+		if kinds[panel.Source] != "panel" || (kind != "api" && kind != "cpa") || panel.Risk || upstream.Risk {
+			continue
+		}
+		ip, err := netip.ParseAddr(upstream.IP)
+		if err == nil && (ip.IsPrivate() || ip.IsLoopback() || panel.IP == upstream.IP) {
+			upstream.PossiblePanelID = panel.ID
+		}
+	}
+}
+
+// 事件保留原始分页，仅为未按地址或来源筛选的列表标记疑似转发。
 func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Dashboard, error) {
 	d := Dashboard{Now: time.Now().Unix(), Step: 3600}
 	if days > 1 {
@@ -262,7 +303,17 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 	}
 	page, size := pagination(q, d.Total)
 	d.Page = page
-	rows, err := s.db.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
+	// 前后各多读一条以判断同秒请求是否跨页。跨页时看不到完整候选集，保留该秒全部原始行。
+	group := (q.Get("tab") == "events" || q.Get("tab") == "audit") && q.Get("source") == "" && q.Get("ip") == ""
+	offset, limit := (page-1)*size, size
+	if group {
+		limit++
+		if offset > 0 {
+			offset--
+			limit++
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return d, err
 	}
@@ -278,6 +329,23 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		return d, err
 	}
 	cfg := s.cfg.Load()
+	if group {
+		var before, after int64
+		if page > 1 && len(d.Events) > 0 {
+			before, d.Events = d.Events[0].At, d.Events[1:]
+		}
+		if len(d.Events) > size {
+			after, d.Events = d.Events[size].At, d.Events[:size]
+		}
+		complete := d.Events
+		for len(complete) > 0 && complete[0].At == before {
+			complete = complete[1:]
+		}
+		for len(complete) > 0 && complete[len(complete)-1].At == after {
+			complete = complete[:len(complete)-1]
+		}
+		markPossibleForwards(complete, cfg.Sources)
+	}
 	for i, e := range d.Events {
 		ip, _ := netip.ParseAddr(e.IP)
 		d.Events[i].Eligible = cfg.eligible(ip)

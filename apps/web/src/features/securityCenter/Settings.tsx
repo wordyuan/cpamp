@@ -3,8 +3,9 @@ import { Button } from '@/components/ui/Button';
 import { IconCheck, IconChevronLeft, IconEye, IconPlus, IconRefreshCw, IconTrash2 } from '@/components/ui/icons';
 import { Input } from '@/components/ui/Input';
 import { SegmentedTabs } from '@/components/ui/SegmentedTabs';
+import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { labels, operationLabels, type Board, type Config, type Fail2banState, type Preview, type Source, type Translate } from './security';
+import { labels, operationDetails, type Board, type Config, type Fail2banState, type PanelProxy, type Preview, type ProxyPreview, type Source, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 interface Props {
@@ -14,19 +15,24 @@ interface Props {
   checkStatus: (signal: AbortSignal) => Promise<Fail2banState>;
   save: (config: Config) => Promise<void>;
   preview: (src: Source) => Promise<Preview>;
+  previewProxy: (proxy: PanelProxy) => Promise<ProxyPreview>;
   close: () => void;
 }
 
 const split = (value: string) => value.split('\n').map(v => v.trim()).filter(Boolean);
 
-// 只编辑本地草稿，轮询、试读和取消均不能修改生效配置。
-export function Settings({ board, t, demo, checkStatus, save, preview, close }: Props) {
+// 代理和采集设置只编辑本地草稿，轮询、试读和取消均不能修改生效配置。
+export function Settings({ board, t, demo, checkStatus, save, preview, previewProxy, close }: Props) {
   const [cfg, set] = useState<Config>(() => ({
     ...board.Config,
     Sources: board.Config.Sources.map(src => board.Health[src.Name]?.Error === 'binding_changed'
       ? { ...src, Trusted: false, Binding: undefined } : src),
   }));
   const [allow, setAllow] = useState(cfg.Allow.join('\n'));
+  const [proxyHeader, setProxyHeader] = useState(cfg.PanelProxy?.Header ?? '');
+  const [proxyPeers, setProxyPeers] = useState(cfg.PanelProxy?.Peers?.join('\n') ?? '');
+  const [proxyResult, setProxyResult] = useState('');
+  const proxy = { Header: proxyHeader, Peers: proxyHeader ? split(proxyPeers) : [] };
   const [paths, setPaths] = useState(cfg.Sources.map(src => src.Paths.join('\n')));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -80,7 +86,7 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     return { ...rule, enabled, detail };
   });
   const kinds = labels(t);
-  const operations = operationLabels(t);
+  const operations = operationDetails(t);
   const disabled = cfg.DisabledOperations ?? [];
   // 仅在保存时提交停用项，不改动已记录的事件或安全规则。
   const setOperation = (op: string, checked: boolean) => {
@@ -103,11 +109,39 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     setPaths([...paths, '']);
   };
 
-  // 试读只显示匹配数量，不在浏览器中展示未清洗的日志。
+  // 用当前浏览器请求试读同一份待保存策略，不回显未经验证的请求头。
+  async function checkProxy() {
+    if (busy || demo) return;
+    setBusy(true);
+    setProxyResult('');
+    try {
+      const result = await previewProxy(proxy);
+      const states = {
+        direct: t('使用直连地址', 'Using direct peer'),
+        forwarded: t('已采用代理提供的 IP，请核对是否与访问出口一致', 'Forwarded IP used. Check against your public IP'),
+        untrusted: t('直连对端不在可信名单，已回退', 'Peer not trusted, using direct address'),
+        missing: t('缺少指定请求头，已回退', 'Missing header, using direct address'),
+        invalid: t('请求头包含多值或地址无效，已回退', 'Invalid or multiple addresses, using direct address'),
+        invalid_peer: t('无法识别连接对端', 'Invalid peer address'),
+      };
+      setProxyResult(t('直连对端 ', 'Peer ') + (result.Peer || '—') + ' · ' +
+        t('审计 IP ', 'Audit IP ') + (result.IP || '—') + ' · ' + states[result.State]);
+    } catch {
+      setProxyResult(t('试读失败，请检查可信代理地址和面板连接。', 'Preview failed. Check proxy addresses and the panel connection.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // 保存时提交试读所用的代理草稿，CPA 来源试读仍只返回匹配数量及绑定摘要。
   async function apply(index?: number) {
     if (busy || demo) return;
     setError('');
     setResult('');
+    if (index === undefined && proxyHeader && (proxy.Peers.length === 0 || proxy.Peers.length > 16)) {
+      setError(t('请填写 1 至 16 个可信代理地址，或选择仅直连地址。', 'Enter 1 to 16 trusted proxy addresses or choose direct peer only.'));
+      return;
+    }
     const Sources = cfg.Sources.map((src, i) => ({ ...src, Paths: split(paths[i]) }));
     if (index === undefined && cfg.Mode === 'protect' && !window.confirm(t(
       '确认启用自动封禁？请先在宿主机保护管理员出口、反代及共享代理地址。封禁会影响所有站点及 SSH。',
@@ -116,7 +150,7 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     setBusy(true);
     try {
       if (index === undefined) {
-        await save({ ...cfg, Allow: split(allow), Sources });
+        await save({ ...cfg, PanelProxy: proxy, Allow: split(allow), Sources });
         close();
       } else {
         const r = await preview(Sources[index]);
@@ -130,7 +164,7 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
     } catch {
       if (index === undefined && cfg.Mode === 'protect') setRevision(n => n + 1);
       setError(index === undefined
-        ? t('保存失败。请重新试读 CPA 并核对信任设置、来源、规则和存储状态。', 'Preview CPA again and check trust, sources, rules and storage.')
+        ? t('保存失败。请重新试读 CPA 并核对代理地址、信任设置、来源、规则和存储状态。', 'Preview CPA again and check proxy addresses, trust, sources, rules and storage.')
         : t('试读失败，请检查日志挂载、时区或 CPA 日志 API。', 'Check log mounts, time zone or CPA log API.'));
     } finally {
       setBusy(false);
@@ -203,12 +237,19 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
           <small>{rule.detail}</small>
         </div>)}
         <small>{t(
-          'CPAMP 内部日志仅供审计，记录的地址可能是代理或网关。面板登录失败不会触发自动封禁。',
-          'CPAMP logs are audit-only and may show a proxy or gateway address. Panel login failures cannot trigger automatic bans.'
+          'CPAMP 内部日志仅供审计，默认记录直连地址。通过反代访问时可在下方试读客户端 IP。面板登录失败不会触发自动封禁。',
+          'CPAMP logs use the direct peer by default. Preview the client IP below if you use a reverse proxy. Panel login failures cannot trigger automatic bans.'
         )}</small>
       </div>
       <h3>{t('日志来源', 'Log sources')}</h3>
-      <small>{t('CPA API 和 CPAMP 审计无需挂载日志目录。同一 CPA 请选择 API 或文件其中一种，避免重复计数。', 'CPA API and CPAMP audit require no log mounts. Choose either API or files per CPA to avoid duplicate counts.')}</small>
+      <small>{t(
+        '建议同时开启 CPA 和 CPAMP，分别记录服务端和面板收到的请求。面板转发的同一次操作可能在两边各有一条记录，时间相近、来源 IP 可能不同。',
+        'Enable both CPA and CPAMP to cover requests received by the server and the panel. A forwarded request may appear once in each log at similar times, with different source IPs.'
+      )}</small>
+      <small>{t(
+        '同一台 CPA 只选 CPA API 或 CPA main.log，避免重复采集。使用 CPA API 和 CPAMP 无需挂载日志目录。',
+        'Choose either CPA API or CPA main.log for each CPA instance to avoid collecting the same logs twice. CPA API and CPAMP require no log mounts.'
+      )}</small>
       {cfg.Sources.map((src, i) => {
         const file = src.Kind === 'cpa';
         const h = board.Health[src.Name];
@@ -236,6 +277,36 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
             {(src.Kind === 'cpa' || src.Kind === 'api') && <Input label={t('日志时区', 'Time zone')}
               value={src.Zone} onChange={e => update(i, { Zone: e.target.value, Trusted: false, Binding: undefined })} />}
           </div>
+          {src.Kind === 'panel' && <>
+            <div className={s.row}>
+              <strong>{t('客户端 IP 来源', 'Client IP source')}</strong>
+              <Select
+                ariaLabel={t('客户端 IP 来源', 'Client IP source')}
+                disabled={busy}
+                value={proxyHeader}
+                options={[
+                  { value: '', label: t('仅直连地址（默认）', 'Direct peer only (default)') },
+                  ...['X-Real-IP', 'X-Forwarded-For', 'CF-Connecting-IP'].map(value => ({ value, label: value })),
+                ]}
+                onChange={header => { setProxyHeader(header); setProxyResult(''); }}
+              />
+              <Button size="sm" variant="secondary" disabled={demo || busy} onClick={() => void checkProxy()}>
+                {t('试读客户端 IP', 'Preview client IP')}
+              </Button>
+            </div>
+            {proxyHeader && <>
+              <label className={s.addresses}>
+                {t('可信直连代理（IP 或 CIDR，每行一个，最多 16 个）', 'Trusted direct proxies (one IP or CIDR per line, up to 16)')}
+                <textarea rows={2} value={proxyPeers} placeholder="192.0.2.10"
+                  onChange={e => { setProxyPeers(e.target.value); setProxyResult(''); }} />
+              </label>
+              <small>{t(
+                '仅信任能覆盖写入单个客户端 IP 的专用入口。共享 Docker 网关可能允许伪造请求头，请勿直接信任。缺失、多值或无效时使用直连地址。仅影响新面板审计，不改变 CPA 日志和自动封禁。',
+                'Trust only dedicated proxies that overwrite the header with one client IP. Do not trust a shared Docker gateway. Missing, multiple or invalid values fall back to the peer. Only new panel audits change. CPA logs and automatic bans are unaffected.'
+              )}</small>
+            </>}
+            {proxyResult && <small role="status">{proxyResult}</small>}
+          </>}
           {file && <textarea rows={2} aria-label={t('日志相对路径', 'Log paths')} value={paths[i]}
             placeholder="cpa/main*.log"
             onChange={e => {
@@ -288,12 +359,16 @@ export function Settings({ board, t, demo, checkStatus, save, preview, close }: 
           'Review in Admin audit. Selections apply to new records only. Admin 401/403, security settings and ban actions remain logged.'
         )}</small>
         <div className={s.operations}>
-          {Object.entries(operations).map(([op, label]) => <ToggleSwitch key={op} label={label}
-            checked={!disabled.includes(op)} onChange={checked => setOperation(op, checked)} />)}
+          {Object.entries(operations).map(([op, { label, description }]) => (
+            <div key={op}>
+              <ToggleSwitch label={label} checked={!disabled.includes(op)} onChange={checked => setOperation(op, checked)} />
+              <small>{description}</small>
+            </div>
+          ))}
         </div>
         <small>{t(
-          '读取配置包括密钥验证和自动刷新。仅记录请求方法、固定路径和状态等信息，不保存参数、密钥或正文。',
-          'Configuration reads include key checks and refreshes. Requests are logged without query strings, secrets or bodies.'
+          '开关只控制审计记录，不影响操作本身。仅记录请求方法、固定路径和状态等信息，不保存参数、密钥或正文。',
+          'These switches only control logging. Requests are logged without query strings, secrets or bodies.'
         )}</small>
       </div>
       <h3>{t('规则与保护名单', 'Rules and allowlist')}</h3>

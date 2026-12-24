@@ -19,6 +19,47 @@ type Config struct {
 	Sources            []Source
 	Rules              []Rule
 	DisabledOperations []string
+	PanelProxy         PanelProxy
+}
+
+// PanelProxy 只解析面板审计地址，与 CPA 来源的自动封禁授权相互独立。
+type PanelProxy struct {
+	Header string
+	Peers  []string
+}
+
+// 单个地址按主机匹配，网段必须显式写出网络地址，拒绝全网、带区域及映射网段。
+func proxyPrefix(value string) (netip.Prefix, bool) {
+	if ip, err := netip.ParseAddr(value); err == nil {
+		if ip.Zone() != "" {
+			return netip.Prefix{}, false
+		}
+		ip = ip.Unmap()
+		return netip.PrefixFrom(ip, ip.BitLen()), !ip.IsUnspecified() && !ip.IsMulticast()
+	}
+	p, err := netip.ParsePrefix(value)
+	return p, err == nil && p.Bits() > 0 && p == p.Masked() && !p.Addr().Is4In6() && !p.Addr().IsMulticast()
+}
+
+// 仅允许明确选定的代理头和有限的直连代理名单，旧配置默认不信任请求头。
+func (p PanelProxy) validate() error {
+	if p.Header == "" && len(p.Peers) == 0 {
+		return nil
+	}
+	switch p.Header {
+	case "X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP":
+	default:
+		return errors.New("invalid panel proxy header")
+	}
+	if len(p.Peers) == 0 || len(p.Peers) > 16 {
+		return errors.New("invalid panel proxy count")
+	}
+	for _, value := range p.Peers {
+		if _, ok := proxyPrefix(value); !ok {
+			return errors.New("invalid panel proxy address")
+		}
+	}
+	return nil
 }
 
 type Source struct {
@@ -86,8 +127,11 @@ func (src Source) validate() error {
 	return nil
 }
 
-// 限定规则、来源、审计开关及白名单，旧配置未指定关闭项时沿用原有采集范围。
+// 保存及启动时校验代理、规则、来源和审计选项，拒绝不完整的代理配置。
 func (c Config) validate() error {
+	if err := c.PanelProxy.validate(); err != nil {
+		return err
+	}
 	if (c.Mode != "off" && c.Mode != "observe" && c.Mode != "protect") || c.Days < 1 || c.Days > 365 ||
 		len(c.Sources) > 24 || len(c.Allow) > 256 || len(c.Rules) != 3 {
 		return errors.New("invalid settings")

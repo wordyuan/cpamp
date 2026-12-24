@@ -20,6 +20,165 @@ import (
 
 const sample = `[2026-12-23 13:48:41] [--------] [warn ] [gin_logger.go:112] 401 | 79ms | 8.8.4.4 | GET "/v0/management/config?secret=hidden"`
 
+// 代理试读与真实采集共用解析策略，拒绝伪造、重复和多跳头，不改变面板的封禁资格。
+func TestPanelProxyAudit(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	c.DisabledOperations = []string{"config_read"}
+	c.PanelProxy = PanelProxy{Header: "X-Real-IP", Peers: []string{"172.24.0.1", "2001:db8::/64"}}
+	r := httptest.NewRequest("GET", loginPath, nil)
+	r.RemoteAddr = "172.24.0.1:1234"
+	r.Header.Set("X-Real-IP", "203.0.113.9")
+	if ip, _, state := (PanelProxy{}).resolve(r); ip != "172.24.0.1" || state != "direct" {
+		t.Fatal(ip, state)
+	}
+	for _, invalid := range []PanelProxy{
+		{Header: "Client-IP", Peers: []string{"172.24.0.1"}},
+		{Header: "X-Real-IP"}, {Peers: []string{"172.24.0.1"}},
+		{Header: "X-Forwarded-For", Peers: []string{"0.0.0.0/0"}},
+		{Header: "X-Real-IP", Peers: []string{"::/0"}},
+		{Header: "X-Real-IP", Peers: []string{"172.24.0.1/16"}},
+		{Header: "X-Real-IP", Peers: []string{"bad"}},
+	} {
+		if _, err := invalid.Preview(r); err == nil {
+			t.Fatal(invalid)
+		}
+	}
+	if err = s.Save(ctx, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		remote    string
+		values    []string
+		ip, state string
+	}{
+		{"172.24.0.2:8080", []string{"203.0.113.9"}, "172.24.0.2", "untrusted"},
+		{"172.24.0.1:8080", nil, "172.24.0.1", "missing"},
+		{"172.24.0.1:8080", []string{"1.1.1.1, 2.2.2.2"}, "172.24.0.1", "invalid"},
+		{"172.24.0.1:8080", []string{"1.1.1.1", "2.2.2.2"}, "172.24.0.1", "invalid"},
+		{"172.24.0.1:8080", []string{"::1"}, "172.24.0.1", "invalid"},
+		{"172.24.0.1:8080", []string{"::ffff:203.0.113.9%zone"}, "172.24.0.1", "invalid"},
+		{"[2001:db8::a]:80", []string{"2001:db8:1::9"}, "2001:db8:1::9", "forwarded"},
+		{"[::ffff:172.24.0.1]:80", []string{"::ffff:203.0.113.9"}, "203.0.113.9", "forwarded"},
+	} {
+		r.RemoteAddr = tc.remote
+		r.Header["X-Real-Ip"] = tc.values
+		result, err := c.PanelProxy.Preview(r)
+		if err != nil || result["State"] != tc.state || result["IP"] != tc.ip {
+			t.Fatalf("%+v: %v %v", tc, result, err)
+		}
+	}
+	s.Observe(r, 401)
+	select {
+	case item := <-s.inbox:
+		if item.event.Eligible {
+			t.Fatal("panel event eligible for automatic ban")
+		}
+		if err := s.record(ctx, item.cfg, []Event{item.event}, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("missing panel event")
+	}
+	board, err := s.Board(ctx, url.Values{"tab": {"events"}, "ip": {"203.0.113.9"}})
+	if err != nil || len(board.Events) != 1 || board.Events[0].Peer != "172.24.0.1" ||
+		board.Events[0].Kind != "auth" || board.Events[0].Operation != "" {
+		t.Fatal(board.Events, err)
+	}
+}
+
+// 同秒匹配仅提供显示提示，保留双侧记录；多次操作、失败及风险记录不匹配。
+func TestPossiblePanelForwards(t *testing.T) {
+	sources := defaults().Sources
+	panel := Event{ID: 5, At: 15, Source: "CPAMP", IP: "203.0.113.9", Method: "GET",
+		Path: "/v0/management/auth-files", Operation: "files_list", Kind: "access", Status: 200}
+	upstream := panel
+	upstream.ID, upstream.Source, upstream.IP = 6, "CPA", "172.22.0.1"
+	for _, events := range [][]Event{{panel, upstream}, {upstream, panel}} {
+		markPossibleForwards(events, sources)
+		if events[0].PossiblePanelID+events[1].PossiblePanelID != panel.ID {
+			t.Fatal(events)
+		}
+	}
+	for _, change := range []func(*Event){
+		func(e *Event) { e.At++ }, func(e *Event) { e.Risk = true },
+		func(e *Event) { e.Status = 401 }, func(e *Event) { e.Source = "CPAMP" },
+		func(e *Event) { e.Operation = "" }, func(e *Event) { e.IP = "203.0.113.10" },
+	} {
+		events := []Event{panel, upstream}
+		change(&events[1])
+		markPossibleForwards(events, sources)
+		if events[1].PossiblePanelID != 0 {
+			t.Fatal(events)
+		}
+	}
+	events := []Event{upstream, panel, panel}
+	markPossibleForwards(events, sources)
+	if events[0].PossiblePanelID != 0 {
+		t.Fatal("ambiguous pair")
+	}
+}
+
+// 跨页的同秒请求可能有多个候选，翻页与筛选都应完整返回原始事件。
+func TestForwardPageBoundaries(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	if err := s.Save(ctx, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	var events []Event
+	now := time.Now().Unix() - 30
+	for i := range 13 {
+		at := now
+		if i == 0 || i >= 6 {
+			at += int64(i) - 1
+		} else if i >= 4 {
+			at++
+		}
+		e, _ := classify(at, "172.22.0.1", "GET", loginPath, 200)
+		e.Source = "CPA"
+		if i == 2 || i == 5 {
+			e.Source, e.IP = "CPAMP", "203.0.113.9"
+		}
+		events = append(events, e)
+	}
+	if err := s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"tab": {"events"}}
+	first, err := s.Board(ctx, q)
+	if err != nil || first.Total != 13 || len(first.Events) != 10 || first.Events[8].PossiblePanelID != first.Events[7].ID {
+		t.Fatal(first.Events, err)
+	}
+	q.Set("page", "2")
+	second, err := s.Board(ctx, q)
+	if err != nil || len(second.Events) != 3 || second.Events[0].ID != first.Events[9].ID-1 {
+		t.Fatal(second.Events, err)
+	}
+	for _, e := range second.Events {
+		if e.PossiblePanelID != 0 {
+			t.Fatal(e)
+		}
+	}
+	q.Set("source", "CPA")
+	filtered, err := s.Board(ctx, q)
+	if err != nil || filtered.Total != 11 || len(filtered.Events) != 1 || filtered.Events[0].PossiblePanelID != 0 {
+		t.Fatal(filtered.Events, err)
+	}
+}
+
 func TestSecurityCenterLogs(t *testing.T) {
 	zone, _ := time.LoadLocation("Asia/Shanghai")
 	e, ok := parseLine(sample, zone)

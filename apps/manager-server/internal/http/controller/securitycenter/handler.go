@@ -12,7 +12,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 )
 
-// New 仅接受管理员密钥。响应不回传原始日志、游标、密钥或系统错误。
+// New 仅接受管理员密钥。代理试读与采集使用相同规则，不回传原始请求头。
 func New(a *app.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -60,6 +60,16 @@ func New(a *app.Context) http.HandlerFunc {
 		case "POST /usage-service/security-center/stop":
 			err = s.Stop(r.Context(), peer)
 			data = map[string]bool{"ok": err == nil}
+		case "POST /usage-service/security-center/proxy/preview":
+			var proxy securitycenter.PanelProxy
+			if !decode(&proxy) {
+				return
+			}
+			data, err = proxy.Preview(r)
+			if err != nil {
+				http.Error(w, "invalid panel proxy", 400)
+				return
+			}
 		case "POST /usage-service/security-center/preview":
 			var src securitycenter.Source
 			if !decode(&src) {

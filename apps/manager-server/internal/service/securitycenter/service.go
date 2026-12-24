@@ -245,12 +245,13 @@ func (s *Service) halt() {
 	}
 }
 
-// 调用方持有 actions。复制审计选项，单独调整记录项不撤销已排队的防护任务。
+// 调用方持有 actions。复制审计及面板代理设置，单独修改它们不撤销 CPA 防护任务。
 func (s *Service) save(ctx context.Context, c Config, peer string) error {
 	c.Sources = append([]Source{}, c.Sources...)
 	c.Rules = append([]Rule{}, c.Rules...)
 	c.Allow = append([]string{}, c.Allow...)
 	c.DisabledOperations = slices.Clone(c.DisabledOperations)
+	c.PanelProxy.Peers = slices.Clone(c.PanelProxy.Peers)
 	for i, src := range c.Sources {
 		c.Sources[i].Paths = append([]string{}, src.Paths...)
 		if !src.Enabled || c.Mode == "off" {
@@ -444,7 +445,7 @@ func loginAttempt(ctx context.Context, tx *sql.Tx, e Event, epoch int64) (bool, 
 	return !paired, err
 }
 
-// 同一事务提交事件、认证窗口和游标。关闭操作记录仍保留认证防护所需的 401/403 和成功重置。
+// 同一事务写入事件、代理对端、认证窗口和游标。关闭操作记录仍保留 401/403 和成功重置。
 func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cursor string, replay bool) error {
 	s.guard.Lock()
 	defer s.guard.Unlock()
@@ -491,7 +492,7 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 	var insert *sql.Stmt
 	var resets map[[2]string]int64
 	if len(events) > 0 {
-		insert, err = tx.PrepareContext(ctx, "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,operation) VALUES(?,?,?,?,?,?,?,?,?,'',?)")
+		insert, err = tx.PrepareContext(ctx, "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,operation) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
 		if err != nil {
 			return err
 		}
@@ -606,7 +607,7 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 				targets[key] = e
 			}
 		}
-		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, e.Operation); err != nil {
+		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, e.Peer, e.Operation); err != nil {
 			return err
 		}
 	}
