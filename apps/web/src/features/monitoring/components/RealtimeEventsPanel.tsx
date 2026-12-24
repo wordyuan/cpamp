@@ -1185,11 +1185,14 @@ export function RealtimeEventsPanel({
                 modelTooltipLines.push(t('monitoring.model_mismatch'));
               }
               // 单侧未知时用问号保留方向，两侧都未知时隐藏。脱敏提示省略原始路径和执行器。
-              const { client, upstream, endpoint } = resolveRealtimeProtocols(row);
+              const { client, upstream, endpoint, viaWebSocketRelay } = resolveRealtimeProtocols(row);
+              const upstreamHintKey = viaWebSocketRelay
+                ? 'monitoring.realtime_protocol_relay'
+                : 'monitoring.realtime_protocol_inferred';
               const protocolLabel = t('monitoring.realtime_protocol_hint', {
                 client: client || t('monitoring.realtime_protocol_unknown'),
                 upstream: upstream
-                  ? t('monitoring.realtime_protocol_inferred', { protocol: upstream })
+                  ? t(upstreamHintKey, { protocol: upstream })
                   : t('monitoring.realtime_protocol_unknown'),
               });
               const protocolTitle =

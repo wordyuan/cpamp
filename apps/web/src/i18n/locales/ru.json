@@ -3293,6 +3293,7 @@
     "realtime_protocol_hint": "Клиент → CPA  {{client}}\nCPA → провайдер  {{upstream}}",
     "realtime_protocol_unknown": "Не определено",
     "realtime_protocol_inferred": "{{protocol}} (по типу исполнителя)",
+    "realtime_protocol_relay": "{{protocol}} (ретрансляция через WebSocket по типу исполнителя)",
     "realtime_fast_badge": "Fast",
     "realtime_fast_badge_hint": "Уровень сервиса в запросе или ответе — priority или fast, либо псевдоним модели оканчивается на -fast",
     "service_tier": "Уровень сервиса",

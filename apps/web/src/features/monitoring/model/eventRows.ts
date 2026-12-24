@@ -23,6 +23,12 @@ const httpExecutors = new Set([
   'claudeexecutor',
   'geminiexecutor',
   'antigravityexecutor',
+  'copilotexecutor',
+  'devinexecutor',
+  'geminivertexexecutor',
+  'googleultraexecutor',
+  'kimiexecutor',
+  'metaexecutor',
 ]);
 
 // 入站按 CPA 路由识别，上游只按明确的执行器名称推断。无法确定的协议留空，避免将流式请求当作 WS。
@@ -35,14 +41,21 @@ export const resolveRealtimeProtocols = (
   const path = (row.endpointPath?.startsWith('/') ? row.endpointPath : fallback?.[2] || '')
     .split(/[?#]/, 1)[0];
   const executor = row.executorType?.trim().toLowerCase() || '';
+  // AI Studio 将 HTTP 请求封装在 WebSocket 中继中，标签展示 CPA 到中继的传输协议。
+  const viaWebSocketRelay = executor === 'aistudioexecutor';
   let client = '';
   let upstream = '';
   if (method === 'POST') client = 'HTTP';
   if (method === 'GET' && websocketRoutes.has(path)) client = 'WS';
-  if (websocketExecutors.has(executor)) upstream = 'WS';
+  if (viaWebSocketRelay || websocketExecutors.has(executor)) upstream = 'WS';
   if (httpExecutors.has(executor)) upstream = 'HTTP';
 
-  return { client, upstream, endpoint: method && path ? method + ' ' + path : '' };
+  return {
+    client,
+    upstream,
+    viaWebSocketRelay,
+    endpoint: method && path ? method + ' ' + path : '',
+  };
 };
 
 const toDurationMs = (value: unknown): number | null => {

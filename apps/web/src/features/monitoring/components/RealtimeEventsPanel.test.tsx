@@ -90,6 +90,7 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     'monitoring.realtime_protocol_hint': 'Client → CPA {{client}}\nCPA → upstream {{upstream}}',
     'monitoring.realtime_protocol_unknown': 'Unknown',
     'monitoring.realtime_protocol_inferred': '{{protocol}} (inferred)',
+    'monitoring.realtime_protocol_relay': '{{protocol}} (WebSocket relay)',
     'monitoring.realtime_fast_badge': 'Fast',
     'monitoring.realtime_fast_badge_hint': 'Fast Mode hint',
     'monitoring.requested_model': 'Requested model',
@@ -966,6 +967,15 @@ describe('RealtimeEventsPanel', () => {
         'title="Client → CPA HTTP\nCPA → upstream WS (inferred)\nPOST /v1/chat/completions\nCodexWebsocketsExecutor"'
       );
       expect(markup).toMatch(/>Fast<.*data-protocol=/s);
+    });
+
+    it('explains the WebSocket relay without exposing the executor in masked mode', () => {
+      const markup = renderPanel(baseRow({ executorType: 'AIStudioExecutor' }));
+
+      expect(markup).toContain('<span data-protocol="WS">WS</span>');
+      expect(markup).toContain('title="Client → CPA HTTP\nCPA → upstream WS (WebSocket relay)"');
+      expect(markup).not.toContain('AIStudioExecutor');
+      expect(markup).not.toContain('/v1/chat/completions');
     });
 
     it('keeps the protocol hint masked for an ambiguous upstream', () => {

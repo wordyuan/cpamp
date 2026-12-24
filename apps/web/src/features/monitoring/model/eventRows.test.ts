@@ -44,6 +44,13 @@ describe('resolveRealtimeProtocols', () => {
   it.each([
     ['POST', '/v1/responses', 'CodexWebsocketsExecutor', 'HTTP', 'WS'],
     ['POST', '/v1/chat/completions', 'ClaudeExecutor', 'HTTP', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'CopilotExecutor', 'HTTP', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'DevinExecutor', 'HTTP', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'GeminiVertexExecutor', 'HTTP', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'GoogleUltraExecutor', 'HTTP', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'KimiExecutor', 'HTTP', 'HTTP'],
+    ['GET', '/v1/responses', 'MetaExecutor', 'WS', 'HTTP'],
+    ['POST', '/v1/chat/completions', 'SomeDevinLikeExecutor', 'HTTP', ''],
     ['GET', '/v1/responses', 'CodexExecutor', 'WS', 'HTTP'],
     ['GET', '/backend-api/codex/responses', 'XAIWebsocketsExecutor', 'WS', 'WS'],
     ['GET', '/v1/realtime', 'CodexAutoExecutor', 'WS', ''],
@@ -62,6 +69,16 @@ describe('resolveRealtimeProtocols', () => {
     expect(resolveRealtimeProtocols(row)).toMatchObject({ client, upstream });
   });
 
+  it('identifies the AI Studio relay even for a non-streaming request', () => {
+    const [row] = buildRows({ executor_type: ' AIStudioExecutor ', stream: false });
+
+    expect(resolveRealtimeProtocols(row)).toMatchObject({
+      client: 'HTTP',
+      upstream: 'WS',
+      viaWebSocketRelay: true,
+    });
+  });
+
   it('reads a combined endpoint without exposing query parameters', () => {
     const [row] = buildRows({
       __endpoint: 'GET /v1/responses?token=secret',
@@ -73,6 +90,7 @@ describe('resolveRealtimeProtocols', () => {
     expect(resolveRealtimeProtocols(row)).toEqual({
       client: 'WS',
       upstream: 'WS',
+      viaWebSocketRelay: false,
       endpoint: 'GET /v1/responses',
     });
   });

@@ -3292,6 +3292,7 @@
     "realtime_protocol_hint": "Client → CPA  {{client}}\nCPA → upstream  {{upstream}}",
     "realtime_protocol_unknown": "Unknown",
     "realtime_protocol_inferred": "{{protocol}} (inferred from executor)",
+    "realtime_protocol_relay": "{{protocol}} (WebSocket relay inferred from executor)",
     "realtime_fast_badge": "Fast",
     "realtime_fast_badge_hint": "Service tier (including request or response) is priority or fast, or the model alias ends in -fast",
     "service_tier": "Service Tier",

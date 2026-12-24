@@ -3287,6 +3287,7 @@
     "realtime_protocol_hint": "客户端 → CPA  {{client}}\nCPA → 上游  {{upstream}}",
     "realtime_protocol_unknown": "无法识别",
     "realtime_protocol_inferred": "{{protocol}}（根据执行器推断）",
+    "realtime_protocol_relay": "{{protocol}}（根据执行器推断，使用 WebSocket 中继）",
     "realtime_fast_badge": "Fast",
     "realtime_fast_badge_hint": "服务等级（含请求或响应）为 priority 或 fast，或模型别名以 -fast 结尾",
     "service_tier": "服务等级",
