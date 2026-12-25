@@ -3,6 +3,7 @@ package router
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
 	accountactioncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/accountaction"
@@ -70,7 +71,11 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc("/apple-touch-icon.png", panelHandler.AppleTouchIcon)
 	mux.HandleFunc("/", rootHandler(appCtx, usageHandler, modelPriceHandler, apiKeyAliasHandler, accountActionHandler, codexInspectionHandler, dashboardHandler, monitoringHandler, quotaSnapshotHandler, managerConfigHandler, proxyHandler))
 
-	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), appCtx.SecurityCenter.Observe)))
+	// 安全中心在路由创建后才初始化，必须在请求结束时取实例，避免绑定到启动时的空指针。
+	observe := func(r *http.Request, status int, fromCPA bool, elapsed time.Duration) {
+		appCtx.SecurityCenter.Observe(r, status, fromCPA, elapsed)
+	}
+	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), observe)))
 }
 
 // refuseNonCanonicalProxyPaths fails closed with 404 before http.ServeMux can

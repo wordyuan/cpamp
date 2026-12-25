@@ -19,9 +19,10 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
 
-// 旧版独立采集配置不再丢弃转发记录，面板同时保留上游响应、本地拒绝和代理失败。
+// 按生产启动顺序先注册路由再挂载安全中心。旧版独立采集配置也应保留面板的访客 IP 和请求详情。
 func TestSecurityCenterIndependentLogs(t *testing.T) {
 	const login = "/v0/management/config"
+	const yaml = "/v0/management/config.yaml"
 	const files = "/v0/management/auth-files"
 	const refresh = `{"name":"demo.json","token":"private"}`
 	const denied = "/v0/management/api-keys"
@@ -39,6 +40,8 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 			if err := json.NewEncoder(w).Encode(map[string]any{"lines": lines, "next-cursor": "end"}); err != nil {
 				t.Error(err)
 			}
+		case yaml:
+			w.WriteHeader(http.StatusOK)
 		case files + "/refresh":
 			if body, err := io.ReadAll(r.Body); err != nil || string(body) != refresh {
 				t.Errorf("refresh body changed: %s, %v", body, err)
@@ -64,13 +67,15 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	cfg.CPAUpstreamURL, cfg.ManagementKey = upstream.URL, "upstream-key"
 	st := testutil.NewStore(t, cfg)
 	mc := managerconfig.New(cfg, st, nil)
+	a := &app.Context{Config: cfg, Store: st, ManagerConfigService: mc,
+		ProxyService: proxy.New(mc, st), AdminAuthService: adminauth.New(cfg, st)}
+	h := New(a)
 	s, err := securitycenter.Open(t.TempDir(), mc.ResolveSetup, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	h := New(&app.Context{Config: cfg, Store: st, ManagerConfigService: mc, SecurityCenter: s,
-		ProxyService: proxy.New(mc, st), AdminAuthService: adminauth.New(cfg, st)})
+	a.SecurityCenter = s
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	board := func(source string) securitycenter.Dashboard {
@@ -83,6 +88,7 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	}
 	c := *board("").Config
 	c.Mode, c.ForwardedLogSource = "observe", "CPA"
+	c.PanelProxy = securitycenter.PanelProxy{Header: "CF-Connecting-IP", Peers: []string{"172.24.0.1"}}
 	c.Sources = append([]securitycenter.Source(nil), c.Sources...)
 	c.Sources[0].Zone, c.Sources[0].History = "UTC", true
 	if err := s.Save(ctx, c, "admin"); err != nil {
@@ -101,6 +107,14 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	if d.Total != 2 || d.Events[0].Audit.Duration != "1ms" || d.Events[0].Operation != "yaml_write" || d.Events[1].Kind != "auth" || d.Events[1].IP != "203.0.113.1" {
 		t.Fatal(d.Events, d.Health)
 	}
+	req := httptest.NewRequest(http.MethodGet, yaml, nil)
+	req.RemoteAddr = "172.24.0.1:12345"
+	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	req.Header.Set("CF-Connecting-IP", "203.0.113.9")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	testutil.RequireStatus(t, rec, http.StatusOK)
 	request := func(path, key string, status int) {
 		t.Helper()
 		testutil.RequireStatus(t, testutil.Request(t, h, http.MethodGet, path, "", key), status)
@@ -123,7 +137,15 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if d.Total != 7 || d.Events[6].Target != "" || d.Events[6].Audit.Priority == nil || *d.Events[6].Audit.Priority != 0 ||
+	if d.Total != 8 || len(d.Events) != 8 {
+		t.Fatal(d.Events)
+	}
+	read := d.Events[7]
+	if read.Path != yaml || read.Operation != "yaml_read" || read.IP != "203.0.113.9" || read.Peer != "172.24.0.1" ||
+		read.Audit.UserAgent != req.UserAgent() || read.Audit.Protocol != req.Proto || read.Audit.Duration == "" {
+		t.Fatal(read)
+	}
+	if d.Events[6].Target != "" || d.Events[6].Audit.Priority == nil || *d.Events[6].Audit.Priority != 0 ||
 		d.Events[5].Target != "demo.json" || d.Events[5].Audit.Duration == "" ||
 		d.Events[1].Path != files || d.Events[1].Status != 502 ||
 		d.Events[2].Path != denied || d.Events[2].Status != 401 ||
