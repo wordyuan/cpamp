@@ -83,7 +83,7 @@ BEGIN DELETE FROM pending_auth WHERE ip=OLD.ip; END;
 CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
  ip TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, status INTEGER NOT NULL, risk INTEGER NOT NULL,
- live INTEGER NOT NULL, peer TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', operation TEXT NOT NULL DEFAULT '');
+ live INTEGER NOT NULL, peer TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', operation TEXT NOT NULL DEFAULT '', target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS sc_manual_actions ON events(ip,id DESC) WHERE kind IN ('ban','unban');
 CREATE INDEX IF NOT EXISTS sc_time ON events(at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS sc_overview ON events(at,kind,ip,source,path,risk);
@@ -113,8 +113,8 @@ func Open(dir string, resolve func(context.Context) (model.Setup, bool, error), 
 		db.Close()
 		return nil, err
 	}
-	// 旧记录没有精确操作，保留空值，不用已归类的路径反推历史行为。
-	for _, column := range []string{"reason", "operation"} {
+	// 旧记录没有精确操作或详情，保留空值，不用已归类的路径反推历史行为。
+	for _, column := range []string{"reason", "operation", "target", "detail"} {
 		var present bool
 		err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('events') WHERE name=?)", column).Scan(&present)
 		if err == nil && !present {
@@ -218,22 +218,6 @@ func loadConfig(db *sql.DB) (Config, error) {
 // Close 在后台采集结束后释放安全库。
 func (s *Service) Close() error { return s.db.Close() }
 
-// Save 和封禁提交串行化；配置切换时丢弃旧规则下排队的事件。
-func (s *Service) Save(ctx context.Context, c Config, peer string) error {
-	s.actions.Lock()
-	defer s.actions.Unlock()
-	return s.save(ctx, c, peer)
-}
-
-// Stop 即使无法加载概览也能关闭采集，保留当前规则和来源配置。
-func (s *Service) Stop(ctx context.Context, peer string) error {
-	s.actions.Lock()
-	defer s.actions.Unlock()
-	c := *s.cfg.Load()
-	c.Mode = "off"
-	return s.save(ctx, c, peer)
-}
-
 // 配置写入失败时仍停止防护。独立标记可阻止重启后读到旧的自动封禁配置。
 func (s *Service) halt() {
 	c := *s.cfg.Load()
@@ -250,8 +234,11 @@ func (s *Service) halt() {
 	}
 }
 
-// 调用方持有 actions。忽略旧面板的独立采集选项，单独修改审计和代理设置不撤销 CPA 防护任务。
-func (s *Service) save(ctx context.Context, c Config, peer string) error {
+// Save 将关闭采集和其他设置修改统一与封禁提交串行化。单独修改审计和代理设置不撤销 CPA 防护任务。
+func (s *Service) Save(ctx context.Context, c Config, peer string) error {
+	s.actions.Lock()
+	defer s.actions.Unlock()
+	// 忽略旧面板提交的独立采集选项。
 	c.ForwardedLogSource = ""
 	c.Sources = append([]Source{}, c.Sources...)
 	c.Rules = append([]Rule{}, c.Rules...)
@@ -511,7 +498,7 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 	var insert *sql.Stmt
 	var resets map[[2]string]int64
 	if len(events) > 0 {
-		insert, err = tx.PrepareContext(ctx, "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,operation) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+		insert, err = tx.PrepareContext(ctx, "INSERT INTO events(at,source,kind,ip,method,path,status,risk,live,peer,operation,target,detail) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
 		if err != nil {
 			return err
 		}
@@ -524,7 +511,7 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 		skip := e.Operation != "" && slices.Contains(c.DisabledOperations, e.Operation)
 		if skip && (e.Kind == "auth" || e.Kind == "denied") {
 			// 拒绝访问仍是安全事件，不单独记录已关闭的操作。
-			e.Operation = ""
+			e.Operation, e.Target, e.Audit = "", "", AuditDetail{}
 			skip = false
 		}
 		if skip && !(login && e.Status == 200) {
@@ -626,7 +613,16 @@ func (s *Service) record(ctx context.Context, c *Config, events []Event, key, cu
 				targets[key] = e
 			}
 		}
-		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, e.Peer, e.Operation); err != nil {
+		// 在写入队列的消费端序列化，普通安全事件不生成详情。
+		var detail string
+		if e.Audit != (AuditDetail{}) {
+			data, err := json.Marshal(e.Audit)
+			if err != nil {
+				return err
+			}
+			detail = string(data)
+		}
+		if _, err = insert.ExecContext(ctx, e.At, e.Source, e.Kind, e.IP, e.Method, e.Path, e.Status, e.Risk, live, e.Peer, e.Operation, e.Target, detail); err != nil {
 			return err
 		}
 	}

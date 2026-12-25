@@ -19,18 +19,37 @@ type Item struct {
 	cityRegion         string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
 }
 
+// SettingsSnapshot 让设置页在统计查询失败时仍可读取配置并关闭采集。
+type SettingsSnapshot struct {
+	Config           *Config
+	Health           map[string]Health
+	CollectionPaused bool
+	StoragePercent   int64
+}
+
+// Settings 只读取当前配置和运行状态，不查询历史记录或宿主机。
+func (s *Service) Settings() SettingsSnapshot {
+	cfg := s.cfg.Load()
+	percent := s.storagePercent.Load()
+	s.healthMu.Lock()
+	health := maps.Clone(s.health)
+	s.healthMu.Unlock()
+	return SettingsSnapshot{
+		Config: cfg, Health: health, StoragePercent: percent,
+		CollectionPaused: percent >= storagePausePercent && cfg.Mode != "off",
+	}
+}
+
 type Dashboard struct {
-	Config                                                 *Config
-	Health                                                 map[string]Health
+	SettingsSnapshot
 	Now, Since, Step, Failures, Hosts, Denied, High, Total int64
 	Dropped, Late                                          uint64
-	CollectionPaused                                       bool
 	Page                                                   int
 	Sources, Types, Routes, Trend, IPs, Regions            []Item
 	Events                                                 []Event
 	Bridge                                                 bool
 	StopWarning                                            bool
-	StoragePercent, Queued, Retrying                       int64
+	Queued, Retrying                                       int64
 }
 
 type overviewEntry struct {
@@ -93,19 +112,11 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 			}
 		}
 	}
-	d.Config = s.cfg.Load()
+	d.SettingsSnapshot = s.Settings()
 	d.Dropped = s.dropped.Load()
 	d.Late = s.late.Load()
 	d.Bridge = s.socket != ""
 	d.StopWarning = s.stopWarning.Load()
-	d.StoragePercent = s.storagePercent.Load()
-	d.CollectionPaused = d.StoragePercent >= storagePausePercent && d.Config.Mode != "off"
-	d.Health = map[string]Health{}
-	s.healthMu.Lock()
-	for k, v := range s.health {
-		d.Health[k] = v
-	}
-	s.healthMu.Unlock()
 	if d.Config.Mode == "protect" {
 		err = s.db.QueryRowContext(ctx, "SELECT count(*),count(*) FILTER(WHERE attempts>0) FROM pending_auto").Scan(&d.Queued, &d.Retrying)
 	}
@@ -155,7 +166,12 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	args := []any{d.Since, d.Now}
 	for _, col := range []string{"source", "ip", "kind", "status", "path", "operation"} {
 		if val := q.Get(col); val != "" {
-			if col == "path" && (q.Get("tab") == "bans" || q.Get("tab") == "audit") {
+			if col == "path" && q.Get("tab") == "audit" {
+				where += " AND (path=? OR reason=? OR target=?)"
+				args = append(args, val, val, val)
+				continue
+			}
+			if col == "path" && q.Get("tab") == "bans" {
 				where += " AND (path=? OR reason=?)"
 				args = append(args, val, val)
 				continue
@@ -202,7 +218,7 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 }
 
 // 先在整个筛选范围内找出同秒、同一固定操作的两条成功记录。风险记录也参与计数，
-// 避免同秒第三条记录被排除后错误配对。仅保留面板 ID 到 CPA ID 的映射。
+// 避免同秒第三条记录被排除后错误配对。两端都提供对象时必须一致，避免误折叠不同凭证。
 func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, sources []Source) (map[int64]int64, error) {
 	kinds := make(map[string]string, len(sources))
 	for _, src := range sources {
@@ -216,7 +232,8 @@ func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, so
 		HAVING count(*)=2 AND max(risk)=0
 	)
 	SELECT a.id,a.source,a.ip,b.id,b.source,b.ip FROM candidates
-	JOIN events a ON a.id=lo JOIN events b ON b.id=hi`, args...)
+	JOIN events a ON a.id=lo JOIN events b ON b.id=hi
+	WHERE a.target='' OR b.target='' OR a.target=b.target`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -242,9 +259,13 @@ func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, so
 	return pairs, rows.Err()
 }
 
-// 分页行和本页折叠的 CPA 详情读取同一快照，统一按 IP 展示到区县。
-func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, where string, args ...any) ([]Event, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where, args...)
+// 分页行和本页折叠的 CPA 详情读取同一快照，仅管理审计页读取对象和详情。
+func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, tab, where string, args ...any) ([]Event, error) {
+	fields := "'',''"
+	if tab == "audit" {
+		fields = "target,detail"
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation,"+fields+" FROM events WHERE "+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +273,14 @@ func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, where 
 	var events []Event
 	for rows.Next() {
 		var e Event
-		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason, &e.Operation); err != nil {
+		var detail string
+		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason, &e.Operation, &e.Target, &detail); err != nil {
 			return nil, err
+		}
+		if detail != "" {
+			if err := json.Unmarshal([]byte(detail), &e.Audit); err != nil {
+				return nil, err
+			}
 		}
 		ip, _ := netip.ParseAddr(e.IP)
 		e.Eligible = cfg.eligible(ip)
@@ -358,7 +385,7 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 	}
 	page, size := pagination(q, d.Total)
 	d.Page = page
-	d.Events, err = s.eventRows(ctx, tx, cfg, where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
+	d.Events, err = s.eventRows(ctx, tx, cfg, q.Get("tab"), where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
 	if err != nil || len(pairs) == 0 {
 		return d, err
 	}
@@ -374,7 +401,7 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		if err != nil {
 			return d, err
 		}
-		details, err := s.eventRows(ctx, tx, cfg, "id IN (SELECT value FROM json_each(?))", string(ids))
+		details, err := s.eventRows(ctx, tx, cfg, q.Get("tab"), "id IN (SELECT value FROM json_each(?))", string(ids))
 		if err != nil {
 			return d, err
 		}

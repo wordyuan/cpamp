@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,6 +23,7 @@ import (
 func TestSecurityCenterIndependentLogs(t *testing.T) {
 	const login = "/v0/management/config"
 	const files = "/v0/management/auth-files"
+	const refresh = `{"name":"demo.json","token":"private"}`
 	const denied = "/v0/management/api-keys"
 	stamp := time.Now().UTC().Format(time.DateTime)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +39,18 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 			if err := json.NewEncoder(w).Encode(map[string]any{"lines": lines, "next-cursor": "end"}); err != nil {
 				t.Error(err)
 			}
+		case files + "/refresh":
+			if body, err := io.ReadAll(r.Body); err != nil || string(body) != refresh {
+				t.Errorf("refresh body changed: %s, %v", body, err)
+			}
+			w.WriteHeader(http.StatusOK)
 		case files:
+			_, _ = io.WriteString(w, `[{"id":"runtime-1","name":"shared.json","provider":"codex","auth_index":"auth-1"}]`)
+		case files + "/fields":
+			var patch map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || patch["name"] != "runtime-1" || patch["priority"] != float64(0) {
+				t.Errorf("unexpected forwarded patch: %v, %v", patch, err)
+			}
 			w.WriteHeader(http.StatusOK)
 		case denied, "/v1/models":
 			w.WriteHeader(http.StatusUnauthorized)
@@ -85,13 +98,16 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	d := board("CPA")
-	if d.Total != 2 || d.Events[0].Operation != "yaml_write" || d.Events[1].Kind != "auth" || d.Events[1].IP != "203.0.113.1" {
+	if d.Total != 2 || d.Events[0].Audit.Duration != "1ms" || d.Events[0].Operation != "yaml_write" || d.Events[1].Kind != "auth" || d.Events[1].IP != "203.0.113.1" {
 		t.Fatal(d.Events, d.Health)
 	}
 	request := func(path, key string, status int) {
 		t.Helper()
 		testutil.RequireStatus(t, testutil.Request(t, h, http.MethodGet, path, "", key), status)
 	}
+	// 代理会把真实文件名改写成运行时标识，审计仍应保留零优先级，不把标识当成文件名。
+	testutil.RequireStatus(t, testutil.Request(t, h, http.MethodPatch, files+"/fields", `{"name":"shared.json","priority":0}`, testutil.AdminKey), 200)
+	testutil.RequireStatus(t, testutil.Request(t, h, http.MethodPost, files+"/refresh", refresh, testutil.AdminKey), 200)
 	request(files, testutil.AdminKey, 200)
 	request(denied, testutil.AdminKey, 401)
 	request("/v1/models", "", 401)
@@ -107,7 +123,9 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if d.Total != 5 || d.Events[1].Path != files || d.Events[1].Status != 502 ||
+	if d.Total != 7 || d.Events[6].Target != "" || d.Events[6].Audit.Priority == nil || *d.Events[6].Audit.Priority != 0 ||
+		d.Events[5].Target != "demo.json" || d.Events[5].Audit.Duration == "" ||
+		d.Events[1].Path != files || d.Events[1].Status != 502 ||
 		d.Events[2].Path != denied || d.Events[2].Status != 401 ||
 		d.Events[3].Path != denied || d.Events[3].Status != 401 ||
 		d.Events[4].Path != files || d.Events[4].Status != 200 {

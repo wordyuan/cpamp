@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { settingsSession } from './settingsSession';
 import { normalizeUsageServiceBase } from '@/services/api/usageService';
 
 export type Source = {
@@ -52,6 +53,16 @@ export type SecurityEvent = {
   Path: string;
   Reason?: string;
   Operation?: string;
+  Target?: string;
+  Audit?: {
+    Duration?: string;
+    UserAgent?: string;
+    Protocol?: string;
+    Language?: string;
+    Disabled?: boolean;
+    Weight?: number;
+    Priority?: number;
+  };
   PossibleForward?: SecurityEvent;
   Risk: boolean;
   Region: string;
@@ -87,6 +98,12 @@ export type Board = {
   Events: SecurityEvent[] | null;
 };
 
+export type SettingsSnapshot = Pick<Board, 'Config' | 'Health' | 'CollectionPaused'>;
+export type Dashboard = Omit<Board, 'Config'> & {
+  SettingsPasswordRequired?: boolean;
+  Config: Config | { Mode: Config['Mode']; HasTrustedSource: boolean };
+};
+
 export type Fail2banState = 'unconfigured' | 'bridge_unavailable' | 'client_missing'
   | 'service_unavailable' | 'jail_unavailable' | 'ready';
 export type BanSummary = { Unique: number; Matches: string[] };
@@ -103,7 +120,7 @@ export type Filters = { ip: string; kind: string; operation: string; status: str
 export const empty = { ip: '', kind: '', operation: '', status: '', source: '', path: '' };
 export type Tab = 'overview' | 'events' | 'audit' | 'bans';
 export type HistoryScope = 'events' | 'audit' | 'both';
-export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number; PasswordRequired?: boolean };
+export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number };
 export type Paging = { page: number; pageSize: number };
 export type Query = Filters & Paging & { tab: Tab | 'active'; days: number; fold?: boolean };
 export type Translate = (zh: string, en: string) => string;
@@ -177,9 +194,25 @@ export function operationDetails(t: Translate): Record<string, { label: string; 
       label: t('查看凭证列表', 'List credentials'),
       description: t('查询账号凭证清单。仪表盘、监控和巡检都会调用。', 'List credentials for the dashboard, monitoring or inspections.'),
     },
+    config_write: {
+      label: t('修改 CPA 配置', 'Edit CPA configuration'),
+      description: t('通过 v8 管理接口提交配置变更，不记录配置内容。', 'Submit configuration changes via v8. Configuration contents are omitted.'),
+    },
+    api_call: {
+      label: t('代发 API 请求', 'Proxy API request'),
+      description: t('请求 CPA 代发 API 调用，可能来自额度查询。不记录目标地址和请求内容。', 'Ask CPA to send an API request, including quota checks. The destination and payload are omitted.'),
+    },
+    files_models: {
+      label: t('查看凭证模型', 'List credential models'),
+      description: t('查询指定凭证的可用模型。', 'List available models for a credential.'),
+    },
+    files_verify: {
+      label: t('验证凭证', 'Verify credential'),
+      description: t('通过 CPA v8 接口验证凭证。', 'Request credential verification via CPA v8.'),
+    },
     files_download: {
-      label: t('下载凭证', 'Download credentials'),
-      description: t('获取凭证文件内容，可用于排查账号凭证外泄。', 'Fetch credential file contents. Use this to trace requests for sensitive files.'),
+      label: t('读取凭证文件', 'Read credential file'),
+      description: t('下载或编辑都可能读取凭证文件，不能据此确认文件已另存。', 'Downloads and editors can both read files. This does not confirm a file was saved.'),
     },
     files_upload: {
       label: t('上传凭证', 'Upload credentials'),
@@ -191,11 +224,11 @@ export function operationDetails(t: Translate): Record<string, { label: string; 
     },
     files_status: {
       label: t('修改凭证状态', 'Update credential status'),
-      description: t('启用或停用凭证，审计中不区分这两种操作。', 'Enable or disable credentials. The audit log does not distinguish between the two.'),
+      description: t('启用或停用凭证。面板可读取时显示请求的状态。', 'Enable or disable a credential. Panel details include the requested state when available.'),
     },
     files_fields: {
       label: t('修改凭证属性', 'Update credential fields'),
-      description: t('更改凭证的代理地址、前缀等属性，不记录具体改动。', 'Edit fields such as the proxy URL or prefix. Field changes are omitted from the log.'),
+      description: t('修改凭证属性。面板仅展示可获取的状态、权重和优先级。', 'Edit a credential. Panel details may include the requested state, weight and priority.'),
     },
     files_refresh: {
       label: t('刷新凭证', 'Refresh credentials'),
@@ -212,28 +245,51 @@ export function operationDetails(t: Translate): Record<string, { label: string; 
   };
 }
 
-// 历史清理只提交预览范围、上限和总数。可选的清理密码仅随确认请求正文发送。
-export function securityApi(base: string, key: string) {
-  const url = normalizeUsageServiceBase(base).replace(/\/+$/, '') + '/usage-service/security-center';
+// 仅设置相关请求携带临时令牌。失效后关闭受保护的页面，不自动重放保存或清理请求。
+export function securityApi(base: string, key: string, onLocked: () => void) {
+  const origin = normalizeUsageServiceBase(base).replace(/\/+$/, '');
+  const url = origin + '/usage-service/security-center';
   const options = { headers: { Authorization: 'Bearer ' + key }, timeout: 12000 };
+  const session = settingsSession(origin, key);
+
+  async function protectedRequest<T>(send: (config: typeof options) => Promise<{ data: T }>) {
+    const token = session.read();
+    const headers = token ? { ...options.headers, 'X-Security-Session': token } : options.headers;
+    try {
+      return (await send({ ...options, headers })).data;
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.data?.code === 'settings_session_required' && session.read() === token) {
+        session.save('', false);
+        onLocked();
+      }
+      throw err;
+    }
+  }
+
   return {
     board: async (params: Query, signal: AbortSignal) =>
-      (await axios.get<Board>(url, { ...options, params: params.tab === 'active' ? { tab: 'active' } : params, signal })).data,
+      (await axios.get<Dashboard>(url, { ...options, params: params.tab === 'active' ? { tab: 'active' } : params, signal })).data,
+    hasSession: () => !!session.read(),
+    unlock: async (Password: string, remember: boolean, signal: AbortSignal) => {
+      const { data } = await axios.post<{ Token: string }>(url + '/settings/session', { Password }, { ...options, signal });
+      if (!signal.aborted) session.save(data.Token, remember);
+    },
+    settings: (signal: AbortSignal) =>
+      protectedRequest(config => axios.get<SettingsSnapshot>(url + '/settings', { ...config, signal })),
     status: async (signal: AbortSignal) =>
-      (await axios.get<{ State: Fail2banState }>(url + '/status', { ...options, signal })).data.State,
+      (await protectedRequest(config => axios.get<{ State: Fail2banState }>(url + '/status', { ...config, signal }))).State,
     list: async ({ page, pageSize }: Paging, signal: AbortSignal) =>
       (await axios.post<Bans>(url + '/ban', { Action: 'list', Page: page, PageSize: pageSize }, { ...options, signal })).data,
     lookup: async (IPs: string[], signal: AbortSignal) =>
       (await axios.post<BanSummary>(url + '/ban', { Action: 'lookup', IPs }, { ...options, signal })).data,
-    stop: () => axios.post(url + '/stop', {}, options),
-    previewHistory: async (Scope: HistoryScope, signal: AbortSignal) =>
-      (await axios.post<HistoryPreview>(url + '/history/preview', { Scope }, { ...options, signal })).data,
-    clearHistory: async ({ Scope, ThroughID, Count }: HistoryPreview, signal: AbortSignal, Password?: string) =>
-      (await axios.post<HistoryPreview>(url + '/history/clear', { Scope, ThroughID, Count, Password }, { ...options, signal })).data,
-    save: (config: Config) => axios.put(url, config, options),
-    previewProxy: async (proxy: PanelProxy) =>
-      (await axios.post<ProxyPreview>(url + '/proxy/preview', proxy, options)).data,
-    preview: async (src: Source) => (await axios.post<Preview>(url + '/preview', src, options)).data,
+    previewHistory: (Scope: HistoryScope, signal: AbortSignal) =>
+      protectedRequest(config => axios.post<HistoryPreview>(url + '/history/preview', { Scope }, { ...config, signal })),
+    clearHistory: ({ Scope, ThroughID, Count }: HistoryPreview, signal: AbortSignal) =>
+      protectedRequest(config => axios.post<HistoryPreview>(url + '/history/clear', { Scope, ThroughID, Count }, { ...config, signal })),
+    save: (draft: Config) => protectedRequest(config => axios.put(url, draft, config)),
+    previewProxy: (proxy: PanelProxy) =>
+      protectedRequest(config => axios.post<ProxyPreview>(url + '/proxy/preview', proxy, config)),
+    preview: (src: Source) => protectedRequest(config => axios.post<Preview>(url + '/preview', src, config)),
     previewBans: async (IPs: string[], Jail: string, signal: AbortSignal) =>
       (await axios.post<BanTarget[]>(url + '/ban/preview', { IPs, Jail }, { ...options, signal })).data,
     ban: async (IP: string, Jail: string, Reason: string, signal: AbortSignal) =>

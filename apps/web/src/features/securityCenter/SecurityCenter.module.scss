@@ -133,6 +133,31 @@
   small { display: block; margin-top: 4px; }
 }
 
+.auditTarget {
+  display: block;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.auditDetails {
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+
+  h3 { font-size: 15px; margin: 0 0 12px; }
+  section + section { border-top: 1px solid var(--border-color); padding-top: 18px; }
+  dl {
+    display: grid;
+    grid-template-columns: minmax(80px, 28%) minmax(0, 1fr);
+    gap: 8px 14px;
+    margin: 0 0 18px;
+  }
+  dt, small { color: var(--text-secondary); }
+  dd { margin: 0; }
+}
+
 .reason {
   max-width: 34ch;
   white-space: normal;

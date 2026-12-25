@@ -2,7 +2,7 @@
 services:
   cpa-manager-plus:
     environment:
-      # 可选，仅手动清理安全中心历史时使用。单独启用此项无需配置桥接。
+      # 可选，进入安全设置时验证，覆盖设置修改和历史清理。单独启用此项无需配置桥接。
       CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"
       # 仅读取额外的 CPA 日志文件时，取消本行及下方 CPA 目录挂载的注释。
       # CPAMP_SECURITY_LOG_ROOT: /security-logs

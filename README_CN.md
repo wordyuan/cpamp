@@ -24,7 +24,7 @@
 已有个性化版部署可沿用原端口、密钥和可写的 `/data` 挂载。使用仓库的 [Compose 示例](docker-compose.manager.yml) 或下方上游示例时，请将 **`cpa-manager-plus` 服务**的 `image` 改为 `ghcr.io/wordyuan/cpamp:latest`，保留 CPA 网关镜像。
 
 <details>
-<summary>展开查看更新命令、清理密码和代理设置</summary>
+<summary>展开查看更新命令、安全设置密码和代理配置</summary>
 
 本分支通过 [GitHub Actions](.github/workflows/docker-publish.yml) 手动发布镜像。镜像发布后，在原部署目录执行以下命令。若原来使用 `-f` 指定文件，请沿用相同的主文件和覆盖文件。
 
@@ -33,7 +33,7 @@ docker compose up -d --pull always --no-build --no-deps cpa-manager-plus
 ```
 
 - **安全中心**默认关闭。仅查看日志可先启用「仅观察」。升级会移除旧版独立采集策略，保留日志来源的启用状态和历史记录。宿主机封禁需要另行[部署 Fail2ban 桥接](deploy/security-center/README.md)。
-- **清理密码**可选。仓库示例已在服务的 `environment` 中声明 `CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"`。旧版 Compose 如缺少该行，可按需补上。在部署目录的 `.env` 中设置同名变量并重建容器后，手动清理历史需要输入密码。未设置或留空时无需额外密码。
+- **安全设置密码**可选。仓库示例已在服务的 `environment` 中声明 `CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"`。旧版 Compose 如缺少该行，可按需补上。在部署目录的 `.env` 中设置同名变量并重建容器后，进入「安全设置」时验证密码，同一标签页内有效 8 小时。清理历史仅需预览并确认。未设置或留空时无需额外密码。
 - **可信代理**按入口分别配置。用量分析和请求监控的 `USAGE_TRUSTED_PROXY_IP` 仅适用于单层专用可信代理，填写 CPA 实际看到的代理 IP。管理审计请在「安全设置 → 日志来源 → CPAMP」中[试读客户端 IP](deploy/security-center/README.md#面板客户端-ip)。
 
 </details>

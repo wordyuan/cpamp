@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,14 +16,16 @@ type Event struct {
 	Status                         int
 	Risk                           bool
 	Region, ISP, Peer              string
-	Operation                      string `json:",omitempty"`
-	Reason                         string `json:",omitempty"`
+	Operation                      string      `json:",omitempty"`
+	Target                         string      `json:",omitempty"`
+	Audit                          AuditDetail `json:",omitzero"`
+	Reason                         string      `json:",omitempty"`
 	Eligible                       bool
-	PossibleForward                *Event `json:",omitempty"`
+	PossibleForward                *Event      `json:",omitempty"`
 }
 
 var (
-	cpaLine   = regexp.MustCompile(`^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]\s+\[[a-fA-F0-9-]+\]\s+\[\w+\s*\]\s+\[gin_logger\.go:\d+\]\s+(\d{3})\s*\|[^|]*\|\s*([a-fA-F0-9.:]+)\s*\|\s*([A-Z]{3,8})\s+"([^"\r\n]+)"(?:[ \t]+\[credits\])?(?:[ \t]+\|[ \t]+[^\r\n]*)?[ \t]*\r?$`)
+	cpaLine   = regexp.MustCompile(`^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]\s+\[[a-fA-F0-9-]+\]\s+\[\w+\s*\]\s+\[gin_logger\.go:\d+\]\s+(\d{3})\s*\|([^|]*)\|\s*([a-fA-F0-9.:]+)\s*\|\s*([A-Z]{3,8})\s+"([^"\r\n]+)"(?:[ \t]+\[credits\])?(?:[ \t]+\|[ \t]+[^\r\n]*)?[ \t]*\r?$`)
 	sensitive = regexp.MustCompile(`(?i)^/(\.env|\.git|wp-admin|wp-login\.php|phpmyadmin|xmlrpc\.php)(?:[./]|$)`)
 )
 
@@ -40,10 +43,18 @@ func parseLine(line string, zone *time.Location) (Event, bool) {
 		return Event{}, false
 	}
 	code, _ := strconv.Atoi(m[2])
-	return classify(at.Unix(), m[3], m[4], m[5], code)
+	e, ok := classify(at.Unix(), m[4], m[5], m[6], code)
+	if ok && e.Operation != "" {
+		_, query, _ := strings.Cut(m[6], "?")
+		e.auditQuery(query)
+		if elapsed, err := time.ParseDuration(strings.TrimSpace(m[3])); err == nil && elapsed >= 0 {
+			e.Audit.Duration = elapsed.String()
+		}
+	}
+	return e, ok
 }
 
-// 固定方法和路径只说明调用了哪个接口。配置读取可能来自轮询，凭证状态与属性不从正文推断。
+// 固定方法和路径只说明调用了哪个接口。读取凭证也可能来自编辑器或自动查询。
 var operationRoutes = map[string]string{
 	"GET cpa/config":              "config_read",
 	"GET cpa/config.yaml":         "yaml_read",
@@ -52,6 +63,8 @@ var operationRoutes = map[string]string{
 	"PUT cpa/api-keys":            "keys_replace",
 	"PATCH cpa/api-keys":          "keys_update",
 	"DELETE cpa/api-keys":         "keys_delete",
+	"GET cpa/auth-files/models":   "files_models",
+	"POST cpa/api-call":           "api_call",
 	"GET cpa/auth-files":          "files_list",
 	"GET cpa/auth-files/download": "files_download",
 	"POST cpa/auth-files":         "files_upload",
@@ -64,9 +77,15 @@ var operationRoutes = map[string]string{
 	"DELETE cpa/logs":             "logs_clear",
 	"GET /usage-service/config":   "config_read",
 	"PUT /usage-service/config":   "manager_write",
+
+	"PUT v8/config":                "config_write",
+	"PATCH v8/config":              "config_write",
+	"POST v8/requests/api-call":    "api_call",
+	"DELETE v8/observability/logs": "logs_clear",
+	"POST v8/credentials/verify":   "files_verify",
 }
 
-// 仅白名单中的操作保留固定子路径。未知路径继续归类，查询串、凭证名和正文不进入审计。
+// 仅白名单中的操作保留固定子路径。未知路径继续归类，操作对象单独按白名单提取。
 func classify(at int64, rawIP, method, raw string, status int) (Event, bool) {
 	ip, err := netip.ParseAddr(rawIP)
 	if err != nil || ip.Zone() != "" || len(method) > 8 || method == "OPTIONS" {
@@ -106,7 +125,16 @@ func classify(at int64, rawIP, method, raw string, status int) (Event, bool) {
 		if prefix == "/v0/management/" || prefix == "/v8/management/" {
 			route = "cpa/" + strings.TrimPrefix(p, prefix)
 		}
-		e.Operation = operationRoutes[method+" "+route]
+		if prefix == "/v8/management/" {
+			// v8 将凭证接口迁至 credentials，操作沿用原开关，审计路径保留原版本。
+			e.Operation = operationRoutes[method+" v8/"+strings.TrimPrefix(p, prefix)]
+			if resource == "credentials" {
+				route = "cpa/auth-files" + strings.TrimPrefix(p, prefix+"credentials")
+			}
+		}
+		if e.Operation == "" {
+			e.Operation = operationRoutes[method+" "+route]
+		}
 		if status == 401 {
 			e.Kind = "auth"
 		} else if status == 403 {
@@ -126,6 +154,10 @@ func classify(at int64, rawIP, method, raw string, status int) (Event, bool) {
 			if method == "GET" || method == "HEAD" {
 				switch resource {
 				case "config", "api-keys", "auth-files", "config.yaml":
+				case "credentials":
+					if e.Operation == "" {
+						return Event{}, false
+					}
 				default:
 					return Event{}, false
 				}
@@ -206,8 +238,8 @@ func (p PanelProxy) Preview(r *http.Request) (map[string]string, error) {
 	return map[string]string{"IP": client, "Peer": peer, "State": state}, nil
 }
 
-// Observe 保留路由现有的响应来源参数。只要启用面板采集，转发请求也按面板解析的客户端地址记录。
-func (s *Service) Observe(r *http.Request, status int, _ bool) {
+// Observe 在响应结束后补充有限的管理审计信息，继续通过非阻塞队列写入。
+func (s *Service) Observe(r *http.Request, status int, fromCPA bool, elapsed time.Duration) {
 	if s == nil {
 		return
 	}
@@ -228,6 +260,9 @@ func (s *Service) Observe(r *http.Request, status int, _ bool) {
 			return
 		}
 		ev.Source = src.Name
+		if ev.Operation != "" && !slices.Contains(c.DisabledOperations, ev.Operation) {
+			ev.auditPanel(r, fromCPA, elapsed)
+		}
 		if state == "forwarded" {
 			ev.Peer = peer
 		}

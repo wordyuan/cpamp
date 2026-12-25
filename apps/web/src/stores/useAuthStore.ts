@@ -13,6 +13,7 @@ import type {
   RestoreSessionResult,
   ConnectionStatus,
 } from '@/types';
+import { endSettingsSession } from '@/features/securityCenter/settingsSession';
 import { STORAGE_KEY_AUTH } from '@/utils/constants';
 import { obfuscatedStorage } from '@/services/storage/secureStorage';
 import { apiClient } from '@/services/api/client';
@@ -428,8 +429,9 @@ export const useAuthStore = create<AuthStoreState>()(
         }
       },
 
-      // 登出
+      // 登出时同时撤销当前管理连接的安全设置会话。
       logout: () => {
+        endSettingsSession(get().managementKey);
         pendingLegacyRestoreInFlight = false;
         pendingLegacyAuthSnapshot = null;
         deferAuthPersistence = false;

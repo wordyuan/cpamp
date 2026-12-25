@@ -1,8 +1,6 @@
 package securitycenter
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net"
@@ -15,11 +13,9 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 )
 
-// New 要求管理员鉴权。配置清理密码后仅在提交时额外校验，预览只返回是否需要密码。
+// New 保留管理员鉴权。沿用原清理密码变量，设置读写和手动清理共用同一个会话。
 func New(a *app.Context) http.HandlerFunc {
-	password := os.Getenv("CPAMP_SECURITY_CLEANUP_PASSWORD")
-	passwordRequired := password != ""
-	expected := sha256.Sum256([]byte(password))
+	sessions := newSettingsSessions(os.Getenv("CPAMP_SECURITY_CLEANUP_PASSWORD"))
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -44,12 +40,62 @@ func New(a *app.Context) http.HandlerFunc {
 		peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 		var data any
 		var err error
-		switch r.Method + " " + r.URL.Path {
-		case "GET /usage-service/security-center":
-			data, err = s.Board(r.Context(), r.URL.Query())
-		case "GET /usage-service/security-center/status":
+		const root = "/usage-service/security-center"
+		action := r.Method + " " + r.URL.Path
+		// 仅概览、列表和封禁管理沿用原权限。其他操作默认要求设置会话。
+		switch action {
+		case "POST " + root + "/settings/session":
+			var input struct{ Password string }
+			if !decode(&input) {
+				return
+			}
+			token, ok := sessions.unlock(r, input.Password)
+			if !ok {
+				response.JSON(w, http.StatusForbidden, map[string]string{"code": "invalid_settings_password"})
+				return
+			}
+			response.JSON(w, http.StatusOK, map[string]string{"Token": token})
+			return
+		case "DELETE " + root + "/settings/session":
+			sessions.tokens.Remove(sessionKey(r, r.Header.Get("X-Security-Session")))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "GET " + root, "POST " + root + "/ban", "POST " + root + "/ban/preview":
+		default:
+			if !sessions.allowed(r) {
+				response.JSON(w, http.StatusForbidden, map[string]string{"code": "settings_session_required"})
+				return
+			}
+		}
+		switch action {
+		case "GET " + root:
+			var board securitycenter.Dashboard
+			board, err = s.Board(r.Context(), r.URL.Query())
+			data = board
+			if err == nil && sessions.required {
+				// 概览只需要当前模式和防护是否生效，隐藏名单、规则、代理和日志路径。
+				type summary struct {
+					Mode             string
+					HasTrustedSource bool
+				}
+				config := summary{Mode: board.Config.Mode}
+				for _, src := range board.Config.Sources {
+					if src.Enabled && src.Trusted && src.Kind != "panel" {
+						config.HasTrustedSource = true
+						break
+					}
+				}
+				data = struct {
+					securitycenter.Dashboard
+					Config                   summary
+					SettingsPasswordRequired bool
+				}{Dashboard: board, Config: config, SettingsPasswordRequired: true}
+			}
+		case "GET " + root + "/settings":
+			data = s.Settings()
+		case "GET " + root + "/status":
 			data = map[string]string{"State": s.Fail2banStatus(r.Context())}
-		case "PUT /usage-service/security-center":
+		case "PUT " + root:
 			var c securitycenter.Config
 			if !decode(&c) {
 				return
@@ -64,38 +110,20 @@ func New(a *app.Context) http.HandlerFunc {
 				return
 			}
 			data = map[string]bool{"ok": true}
-		case "POST /usage-service/security-center/stop":
-			err = s.Stop(r.Context(), peer)
-			data = map[string]bool{"ok": err == nil}
-		case "POST /usage-service/security-center/history/preview":
+		case "POST " + root + "/history/preview":
 			var input struct{ Scope string }
 			if !decode(&input) {
 				return
 			}
-			var preview securitycenter.HistoryPreview
-			preview, err = s.PreviewHistory(r.Context(), input.Scope)
-			data = struct {
-				securitycenter.HistoryPreview
-				PasswordRequired bool `json:",omitempty"`
-			}{preview, passwordRequired}
-		case "POST /usage-service/security-center/history/clear":
-			var input struct {
-				securitycenter.HistoryPreview
-				Password string
-			}
+			data, err = s.PreviewHistory(r.Context(), input.Scope)
+		case "POST " + root + "/history/clear":
+			var input securitycenter.HistoryPreview
 			if !decode(&input) {
 				return
 			}
-			if passwordRequired {
-				got := sha256.Sum256([]byte(input.Password))
-				if subtle.ConstantTimeCompare(got[:], expected[:]) != 1 {
-					response.JSON(w, http.StatusForbidden, map[string]string{"code": "invalid_cleanup_password"})
-					return
-				}
-			}
-			err = s.ClearHistory(r.Context(), input.HistoryPreview, peer)
-			data = input.HistoryPreview
-		case "POST /usage-service/security-center/proxy/preview":
+			err = s.ClearHistory(r.Context(), input, peer)
+			data = input
+		case "POST " + root + "/proxy/preview":
 			var proxy securitycenter.PanelProxy
 			if !decode(&proxy) {
 				return
@@ -105,13 +133,13 @@ func New(a *app.Context) http.HandlerFunc {
 				http.Error(w, "invalid panel proxy", 400)
 				return
 			}
-		case "POST /usage-service/security-center/preview":
+		case "POST " + root + "/preview":
 			var src securitycenter.Source
 			if !decode(&src) {
 				return
 			}
 			data, err = s.Preview(r.Context(), src)
-		case "POST /usage-service/security-center/ban/preview":
+		case "POST " + root + "/ban/preview":
 			var input struct {
 				IPs  []string
 				Jail string
@@ -124,7 +152,7 @@ func New(a *app.Context) http.HandlerFunc {
 				http.Error(w, "invalid batch", 400)
 				return
 			}
-		case "POST /usage-service/security-center/ban":
+		case "POST " + root + "/ban":
 			var cmd securitycenter.Command
 			if !decode(&cmd) {
 				return

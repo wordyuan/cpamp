@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -14,12 +14,16 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useAuthStore } from '@/stores';
 import { demoBans, demoBoard, demoLookup } from './demo';
+import { AuditDetails } from './AuditDetails';
 import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
-import { empty, labels, listKinds, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
+import { SettingsAccess } from './SettingsAccess';
+import { empty, labels, listKinds, operationDetails, securityApi, type Bans, type BanSummary, type Dashboard, type SettingsSnapshot, type Paging, type Query, type SecurityEvent, type Tab, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
+
+type Access = { api: ReturnType<typeof securityApi>; locked: boolean; snapshot?: SettingsSnapshot };
 
 const initialPage = { page: 1, pageSize: 10 };
 
@@ -58,15 +62,31 @@ export function SecurityCenterPage() {
   const demo = __DEMO_SITE__ && isDemoMode();
   const { managerServiceBase } = usePanelFeatureAvailability();
   const key = useAuthStore(state => state.managementKey);
-  const api = useMemo(() => securityApi(managerServiceBase, key), [managerServiceBase, key]);
+  const remember = useAuthStore(state => state.rememberPassword);
+  const [access, setAccess] = useState<Access>();
+  const [cleanupApi, setCleanupApi] = useState<ReturnType<typeof securityApi> | null>(null);
+  // 会话过期时撤掉设置和清理弹窗，只允许重新读取配置，不重放旧草稿。
+  const api = useMemo(() => {
+    const connection = securityApi(managerServiceBase, key, () => {
+      setAccess(current => current?.api === connection ? { api: connection, locked: true } : current);
+      setCleanupApi(current => current === connection ? null : current);
+    });
+    return connection;
+  }, [managerServiceBase, key]);
+  const currentAccess = access?.api === api ? access : undefined;
+  const settings = currentAccess?.snapshot;
+  const ready = useCallback((snapshot: SettingsSnapshot) => {
+    setAccess(current => current?.api === api ? { api, locked: false, snapshot } : current);
+  }, [api]);
   const [query, setQuery] = useState<Query>({ ...empty, tab: 'overview', days: 1, ...initialPage });
   const [filters, setFilters] = useState(empty);
-  const [data, setData] = useState<Board>();
+  const [data, setData] = useState<Dashboard>();
+  // 详情绑定当前连接与点击时的记录，自动刷新时不替换正在核对的两端数据。
+  const [audit, setAudit] = useState<{ api: typeof api; event: SecurityEvent }>();
   const [summary, setSummary] = useState<BanSummary>();
   const [banPage, setBanPage] = useState<Paging>(initialPage);
   const [banLoading, setBanLoading] = useState(false);
   const [bans, setBans] = useState<Bans>();
-  const [settings, setSettings] = useState(false);
   const [auto, setAuto] = useState(false);
   const [fold, setFold] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -75,11 +95,9 @@ export function SecurityCenterPage() {
   const [actionError, setActionError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [auditWarning, setAuditWarning] = useState(false);
-  const [stopError, setStopError] = useState(false);
   const [ip, setIp] = useState('');
   // 切换管理连接时卸载旧弹窗，取消尚未完成的批次，避免把已确认的地址发往其他实例。
   const [banApi, setBanApi] = useState<typeof api | null>(null);
-  const [cleanupApi, setCleanupApi] = useState<typeof api | null>(null);
   const [cleared, setCleared] = useState(0);
   const cleaning = cleanupApi === api;
   const activeBans = query.tab === 'active';
@@ -176,14 +194,19 @@ export function SecurityCenterPage() {
     { id: 'bans', label: <span className={s.tabLabel}><IconBan size={16} />{tabs.bans}</span> },
     { id: 'audit', label: <span className={s.tabLabel}><IconFileText size={16} />{tabs.audit}</span> },
   ];
-  const mode = data?.Config.Mode;
+  const config = settings?.Config ?? data?.Config;
+  const mode = config?.Mode;
+  const trusted = config && ('HasTrustedSource' in config ? config.HasTrustedSource
+    : config.Sources.some(src => src.Enabled && src.Trusted && src.Kind !== 'panel'));
   const modes = { off: t('已关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
   const names = labels(t);
   const operations = operationDetails(t);
+  const pathLabel = query.tab === 'audit' ? t('路径 / 原因 / 凭证文件名', 'Path / reason / file name') : t('路径 / 原因', 'Path / reason');
   // 当前名单与历史共用主导航；历史沿用已有的 bans 查询参数。
   const tab = query.tab === 'active' ? 'bans' : query.tab;
   const changeTab = (next: Tab, address = '') => {
     const f = { ...empty, ip: address };
+    setAudit(undefined);
     setFilters(f);
     setBanApi(null);
     setQuery({ ...f, tab: next === 'bans' ? 'active' : next, days: query.days, page: 1, pageSize: query.pageSize });
@@ -225,7 +248,7 @@ export function SecurityCenterPage() {
 
   // 退出设置时移除已清理的旧数据，避免刷新期间短暂显示旧记录。封禁列表保留原页码。
   function closeSettings() {
-    setSettings(false);
+    setAccess(undefined);
     setCleanupApi(null);
     if (cleared > 0) {
       setCleared(0);
@@ -235,19 +258,14 @@ export function SecurityCenterPage() {
     }
   }
 
-  // 独立于概览和配置草稿，即使统计读取失败也能发起停用。
-  async function stop() {
-    if (demo || busy || !window.confirm(t('立即停止采集和自动封禁？已有封禁仍生效。', 'Stop collection and automatic bans? Existing bans remain active.'))) return;
-    setBusy(true);
-    setStopError(false);
-    try {
-      await api.stop();
-      setSettings(false);
-    } catch {
-      setStopError(true);
-    } finally {
-      setBusy(false);
+  // 演示站只打开本地样本。真实设置独立读取，概览查询失败也能进入设置关闭采集。
+  function openSettings() {
+    if (demo) {
+      setAccess({ api, locked: false, snapshot: demoBoard(query) });
+      return;
     }
+    const locked = !!data?.SettingsPasswordRequired && !api.hasSession();
+    setAccess({ api, locked });
   }
 
   const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
@@ -274,9 +292,8 @@ export function SecurityCenterPage() {
             {modes[mode]}
           </span>}
           {demo && <small>{t('演示数据 · 只读', 'Demo · read only')}</small>}
-          {!demo && !settings && (failed || mode === 'protect' || mode === 'observe') &&
-            <Button size="sm" variant="danger" disabled={busy} onClick={() => void stop()}>{t('紧急停用', 'Stop now')}</Button>}
-          {!settings && <Button size="sm" variant="secondary" disabled={!data || busy} onClick={() => setSettings(true)}>
+          {!settings && <Button size="sm" variant="secondary" disabled={busy || !!currentAccess || (!demo && (!key || !managerServiceBase))}
+            loading={currentAccess?.locked === false} onClick={openSettings}>
             <IconSettings size={16} />{t('安全设置', 'Settings')}
           </Button>}
         </div>
@@ -355,8 +372,8 @@ export function SecurityCenterPage() {
             onChange={operation => setFilters({ ...filters, operation })}
           />}
           <Input
-            aria-label={t('路径 / 原因', 'Path / reason')}
-            placeholder={t('路径 / 原因', 'Path / reason')}
+            aria-label={pathLabel}
+            placeholder={pathLabel}
             value={filters.path}
             onChange={e => setFilters({ ...filters, path: e.target.value })}
           />
@@ -379,7 +396,7 @@ export function SecurityCenterPage() {
         </form>}
       </div>}
       {mode === 'off' && <small>{t('采集与自动封禁已关闭。建议先在安全设置中开启「仅观察」，核对来源 IP。', 'Collection and automatic bans are off. Start in Observe mode and verify the source IPs.')}</small>}
-      {mode === 'protect' && !data?.Config.Sources.some(src => src.Enabled && src.Trusted && src.Kind !== 'panel') &&
+      {mode === 'protect' && !trusted &&
         <div role="alert">{t('没有已验证的来源，自动封禁未生效。', 'No verified sources. Automatic bans inactive.')}</div>}
       {failures.map(([name, h]) => <div key={name} role="alert">{name} · {h.Error === 'binding_changed'
         ? t('CPA 地址已改变，请核对新来源并重新保存设置。', 'CPA address changed. Verify the new source and save settings.')
@@ -388,7 +405,6 @@ export function SecurityCenterPage() {
         : h.Error === 'auth_rejected'
         ? t('认证被拒，已暂停读取。修正连接后重新保存安全设置。', 'Authentication rejected. Fix the connection and save settings to resume.')
         : t('处理失败，请检查日志源、存储与桥接。', 'Processing failed. Check source, storage and bridge.')}</div>)}
-      {stopError && <div role="alert">{t('停用未确认，请检查当前模式、存储和宿主机桥接。', 'Stop not confirmed. Check mode, storage and the host bridge.')}</div>}
       {(data?.StopWarning || auditWarning) && <div role="alert">{t('安全存储写入异常，防护已暂停。操作审计或停用状态可能未持久化，请在重启前检查磁盘并重新保存设置。', 'Storage write failed. Protection paused. Check disk and save settings again before restarting. Audit or stop state may be incomplete.')}</div>}
       {data && !data.CollectionPaused && data.StoragePercent >= 80 && <div role="alert">{t('安全库已用 ', 'Security database usage ')}{data.StoragePercent}% · {t('请检查磁盘和保留天数。', 'Check disk space and retention.')}</div>}
       {data?.CollectionPaused && <div role="alert">{data.StoragePercent}% · {t(
@@ -403,7 +419,9 @@ export function SecurityCenterPage() {
       {failed && <div role="alert">{t('安全中心读取失败，请检查管理权限和服务状态。', 'Security Center unavailable. Check permissions and service status.')}</div>}
       {!settings && bridgeError && <div role="alert">{t('无法读取 Fail2ban，当前封禁状态未知。', 'Fail2ban unavailable. Ban status unknown.')}</div>}
     </section>
-    {settings && data && <Settings board={data} t={t} demo={demo} save={async cfg => { await api.save(cfg); setStopError(false); setAuditWarning(false); }}
+    {currentAccess && !settings && <SettingsAccess api={api} t={t} locked={currentAccess.locked}
+      remember={remember} onReady={ready} onClose={closeSettings} />}
+    {settings && <Settings board={settings} t={t} demo={demo} save={async cfg => { await api.save(cfg); setAuditWarning(false); }}
       checkStatus={api.status} preview={api.preview} previewProxy={api.previewProxy} close={closeSettings}
       historyCleanup={<div className={s.row}>
         <Button type="button" size="xs" variant="secondary" className={s.cleanupButton} onClick={() => setCleanupApi(api)}>
@@ -484,13 +502,15 @@ export function SecurityCenterPage() {
         '显示认证失败、访问被拒、敏感路径探测和高风险操作。普通管理读写及其他管理请求错误请查看「管理审计」。',
         'Shows authentication failures, access denials, sensitive path scans and high-risk actions. See Admin audit for routine reads, writes and other management errors.'
       )}</small>}
-      {tab === 'audit' && <small>{t('按请求方法和接口记录。读取配置也可能是自动刷新。状态码仅反映接口响应，共享密钥无法区分个人。', 'Method and endpoint identify the request. Configuration reads include refreshes. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
+      {tab === 'audit' && <small>{t('读取配置或凭证可能来自自动刷新或编辑操作。状态码仅反映接口响应，共享密钥无法区分个人。', 'Refreshes and editors may read configuration or credential files. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
       <div className={s.scroll}><table>
         <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'),
           ...(tab === 'audit' ? [t('操作', 'Operation')] : []), t('事件', 'Event'),
-          t('请求 / 原因', 'Request / reason'), t('状态码', 'Status')].map(v => <th key={v}>{v}</th>)}</tr></thead>
+          t('请求 / 原因', 'Request / reason'), t('状态码', 'Status'),
+          ...(tab === 'audit' ? [t('耗时', 'Duration'), t('详情', 'Details')] : [])].map(v => <th key={v}>{v}</th>)}</tr></thead>
         <tbody>{data.Events?.map(e => {
           const upstream = e.PossibleForward;
+          const target = e.Target === '*' ? t('全部凭证', 'All credentials') : e.Target;
           return <tr key={e.ID}>
             <td>{new Date(e.At * 1000).toLocaleString()}</td>
             <td>{upstream ? <details className={s.forward}>
@@ -501,17 +521,27 @@ export function SecurityCenterPage() {
               {e.Source === 'System' ? t('操作对端 ', 'Operator peer ') : t('代理对端 ', 'Proxy peer ')}{e.Peer}
             </small></div>}</td>
             <td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
-            {tab === 'audit' && <td>{e.Operation ? operations[e.Operation]?.label ?? '—' : '—'}</td>}
+            {tab === 'audit' && <td>
+              {e.Operation ? operations[e.Operation]?.label ?? '—' : '—'}
+              {target && <small className={s.auditTarget} title={target}>{target}</small>}
+            </td>}
             <td>{names[e.Kind]} {e.Risk && <strong className={s.risk}>{['access', 'change'].includes(e.Kind)
               ? t('多次失败后成功', 'Success after failures') : t('达到阈值', 'Threshold reached')}</strong>}</td>
             <td>{e.Kind === 'cleanup'
               ? <>{e.Path === 'both' ? t('安全事件和管理审计', 'Events and audit') : e.Path === 'events' ? tabs.events : tabs.audit} · {e.Reason} {t('条', 'records')}</>
               : <>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</>}</td>
             <td>{e.Status || '—'}</td>
+            {tab === 'audit' && <>
+              <td>{e.Audit?.Duration ?? '—'}</td>
+              <td>{e.Audit || e.Target || upstream
+                ? <Button size="xs" variant="secondary" onClick={() => setAudit({ api, event: e })}>{t('详情', 'Details')}</Button>
+                : '—'}</td>
+            </>}
           </tr>;
         })}</tbody>
       </table></div>
       {pager}
+      {tab === 'audit' && audit?.api === api && <AuditDetails event={audit.event} t={t} onClose={() => setAudit(undefined)} />}
     </section>}
   </div>;
 }

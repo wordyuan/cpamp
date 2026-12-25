@@ -70,9 +70,7 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc("/apple-touch-icon.png", panelHandler.AppleTouchIcon)
 	mux.HandleFunc("/", rootHandler(appCtx, usageHandler, modelPriceHandler, apiKeyAliasHandler, accountActionHandler, codexInspectionHandler, dashboardHandler, monitoringHandler, quotaSnapshotHandler, managerConfigHandler, proxyHandler))
 
-	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), func(r *http.Request, status int, fromCPA bool) {
-		appCtx.SecurityCenter.Observe(r, status, fromCPA)
-	})))
+	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(refuseNonCanonicalProxyPaths(mux), appCtx.SecurityCenter.Observe)))
 }
 
 // refuseNonCanonicalProxyPaths fails closed with 404 before http.ServeMux can

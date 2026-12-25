@@ -6,14 +6,15 @@ import (
 	"time"
 )
 
-// RequestLogger 将最终状态和 CPA 响应来源一起交给审计，客户端请求头不能设置来源。
-func RequestLogger(next http.Handler, after ...func(*http.Request, int, bool)) http.Handler {
+// RequestLogger 将处理耗时、最终状态和 CPA 响应来源一起交给审计，客户端请求头不能设置来源。
+func RequestLogger(next http.Handler, after ...func(*http.Request, int, bool, time.Duration)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(recorder, r)
+		elapsed := time.Since(started)
 		for _, observe := range after {
-			observe(r, recorder.status, recorder.fromCPA)
+			observe(r, recorder.status, recorder.fromCPA, elapsed)
 		}
 		loggedPath := ""
 		if r != nil && r.URL != nil {
@@ -24,7 +25,7 @@ func RequestLogger(next http.Handler, after ...func(*http.Request, int, bool)) h
 			r.Method,
 			loggedPath,
 			recorder.status,
-			time.Since(started),
+			elapsed,
 			r.RemoteAddr,
 		)
 	})

@@ -24,7 +24,7 @@ Compared with the merged upstream `maint/1.14` branch, **New** marks a new page 
 Existing installations of this fork can keep their ports, keys and writable `/data` mount. If you use the [sample Compose file](docker-compose.manager.yml) or the upstream examples below, set `image` for **`cpa-manager-plus`** to `ghcr.io/wordyuan/cpamp:latest`. Keep the CPA gateway image unchanged.
 
 <details>
-<summary>Upgrade command, cleanup password and trusted proxy settings</summary>
+<summary>Upgrade command, settings password and trusted proxy settings</summary>
 
 This fork publishes images manually through [GitHub Actions](.github/workflows/docker-publish.yml). Once the image is published, run the command below from the deployment directory. If you use `-f`, specify the same Compose and override files as before.
 
@@ -33,7 +33,7 @@ docker compose up -d --pull always --no-build --no-deps cpa-manager-plus
 ```
 
 - **Security Center** is off by default. Start in observation mode to review logs. Upgrading removes the old independent collection policy and preserves enabled log sources and history. Host bans require the [Fail2ban bridge](deploy/security-center/README.md).
-- **Cleanup password** is optional. The sample service already includes `CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"` under `environment`. Add that line to older Compose files if needed. Set the variable in the deployment directory’s `.env` and recreate the container to require the password for manual cleanup. Leave it unset or empty to skip the extra password prompt.
+- **Security settings password** is optional. The sample service already includes `CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"` under `environment`. Add that line to older Compose files if needed. Set the variable in the deployment directory’s `.env` and recreate the container to require a password when opening Security Center settings. Access lasts up to 8 hours in the same tab. Clearing history still requires preview and confirmation. Leave it unset or empty to skip the extra password prompt.
 - **Trusted proxies** are configured separately. For Usage Analytics and Request Monitor, set `USAGE_TRUSTED_PROXY_IP` only for a single dedicated trusted proxy, using the peer IP seen by CPA. For management audits, [test the client IP](deploy/security-center/README.md#面板客户端-ip) in the CPAMP log source settings.
 
 </details>

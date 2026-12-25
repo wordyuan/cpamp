@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { IconBan, IconChevronLeft, IconChevronRight, IconGlobe, IconKey, IconShield, IconTriangleAlert } from '@/components/ui/icons';
-import { labels, type BanSummary, type Board, type Item, type Translate } from './security';
+import { labels, type BanSummary, type Dashboard, type Item, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 interface Props {
-  data: Board;
+  data: Dashboard;
   bans?: BanSummary;
   pager: ReactNode;
   t: Translate;

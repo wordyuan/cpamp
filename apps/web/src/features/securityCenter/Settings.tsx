@@ -5,11 +5,11 @@ import { Input } from '@/components/ui/Input';
 import { SegmentedTabs } from '@/components/ui/SegmentedTabs';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
-import { labels, operationDetails, type Board, type Config, type Fail2banState, type PanelProxy, type Preview, type ProxyPreview, type Source, type Translate } from './security';
+import { labels, operationDetails, type SettingsSnapshot, type Config, type Fail2banState, type PanelProxy, type Preview, type ProxyPreview, type Source, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 interface Props {
-  board: Board;
+  board: SettingsSnapshot;
   t: Translate;
   demo: boolean;
   checkStatus: (signal: AbortSignal) => Promise<Fail2banState>;
@@ -370,8 +370,8 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
           ))}
         </div>
         <small>{t(
-          '开关只控制审计记录，不影响操作本身。仅记录请求方法、固定路径和状态等信息，不保存参数、密钥或正文。',
-          'These switches only control logging. Requests are logged without query strings, secrets or bodies.'
+          '开关只控制审计记录。详情可能包含凭证文件名、请求状态、权重、优先级和客户端信息。原始查询串、正文和鉴权头不写入审计。',
+          'These switches control logging only. Details may include credential names, requested state, weight, priority and client information. Raw query strings, bodies and authentication headers are omitted.'
         )}</small>
         {historyCleanup}
       </div>

@@ -148,7 +148,9 @@ func TestSecurityCenterQueueRecovery(t *testing.T) {
 	pendingCount(1)
 	_, err = s.db.Exec("PRAGMA query_only=ON")
 	check(err)
-	if s.Stop(ctx, "peer") == nil || s.cfg.Load().Mode != "off" {
+	off := *s.Settings().Config
+	off.Mode = "off"
+	if s.Save(ctx, off, "peer") == nil || s.cfg.Load().Mode != "off" {
 		t.Fatal("read-only stop")
 	}
 	result, err := s.Control(ctx, Command{Action: "unban", IP: "8.8.8.32"}, "peer")
@@ -220,7 +222,9 @@ func TestSecurityCenterPreviewAndPageLimits(t *testing.T) {
 	if cur, _ := s.checkpoint(ctx, key); cur != "new" {
 		t.Fatal(cur)
 	}
-	if err = s.Stop(ctx, "peer"); err != nil {
+	off := *s.Settings().Config
+	off.Mode = "off"
+	if err = s.Save(ctx, off, "peer"); err != nil {
 		t.Fatal(err)
 	}
 	if s.cfg.Load().Sources[0].Trusted {

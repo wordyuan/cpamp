@@ -252,7 +252,12 @@ func TestSecurityCenterOldBanRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	legacy := strings.NewReplacer(", reason TEXT NOT NULL DEFAULT ''", "", ", operation TEXT NOT NULL DEFAULT ''", "").Replace(schema)
+	legacy := strings.NewReplacer(
+		", reason TEXT NOT NULL DEFAULT ''", "",
+		", operation TEXT NOT NULL DEFAULT ''", "",
+		", target TEXT NOT NULL DEFAULT ''", "",
+		", detail TEXT NOT NULL DEFAULT ''", "",
+	).Replace(schema)
 	if _, err = db.Exec(legacy); err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +272,8 @@ func TestSecurityCenterOldBanRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	d, err := s.Board(context.Background(), url.Values{"tab": {"bans"}})
-	if err != nil || len(d.Events) != 1 || d.Events[0].Reason != "" || d.Events[0].Operation != "" {
+	d, err := s.Board(context.Background(), url.Values{"tab": {"audit"}})
+	if err != nil || len(d.Events) != 1 || d.Events[0].Reason != "" || d.Events[0].Operation != "" || d.Events[0].Target != "" || d.Events[0].Audit != (AuditDetail{}) {
 		t.Fatal(d, err)
 	}
 }

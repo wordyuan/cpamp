@@ -74,7 +74,7 @@ func TestPanelProxyAudit(t *testing.T) {
 			t.Fatalf("%+v: %v %v", tc, result, err)
 		}
 	}
-	s.Observe(r, 401, false)
+	s.Observe(r, 401, false, time.Millisecond)
 	select {
 	case item := <-s.inbox:
 		if item.event.Eligible {
@@ -129,7 +129,7 @@ func TestRetireIndependentPanelLogging(t *testing.T) {
 	r := httptest.NewRequest("GET", loginPath, nil)
 	r.RemoteAddr = "172.24.0.1:1234"
 	r.Header.Set("X-Real-IP", "203.0.113.9")
-	s.Observe(r, 200, true)
+	s.Observe(r, 200, true, time.Millisecond)
 	if s.cfg.Load().ForwardedLogSource != "" || len(s.inbox) != 1 {
 		t.Fatal("forwarded panel event missing")
 	}
@@ -144,7 +144,7 @@ func TestRetireIndependentPanelLogging(t *testing.T) {
 	if err = s.Save(ctx, c, "peer"); err != nil {
 		t.Fatal(err)
 	}
-	s.Observe(r, 200, true)
+	s.Observe(r, 200, true, time.Millisecond)
 	if len(s.inbox) != 0 {
 		t.Fatal("disabled panel logged an event")
 	}
@@ -168,16 +168,16 @@ func TestForwardedDownloadAudit(t *testing.T) {
 				t.Fatal(err)
 			}
 			const path = "/v0/management/auth-files/download"
-			r := httptest.NewRequest("GET", path+"?name=test", nil)
+			r := httptest.NewRequest("GET", path+"?name=test.json", nil)
 			r.RemoteAddr = "172.24.0.1:1234"
 			r.Header.Set(header, "203.0.113.9")
-			s.Observe(r, 200, true)
+			s.Observe(r, 200, true, time.Millisecond)
 			if len(s.inbox) != 1 {
 				t.Fatal("missing panel request")
 			}
 			item := <-s.inbox
 			stamp := time.Unix(item.event.At, 0).UTC().Format(time.DateTime)
-			line := fmt.Sprintf(`[%s] [--------] [info ] [gin_logger.go:112] 200 | 8ms | 172.22.0.1 | GET "%s?name=test"`, stamp, path)
+			line := fmt.Sprintf(`[%s] [--------] [info ] [gin_logger.go:112] 200 | 8ms | 172.22.0.1 | GET "%s?name=test.json"`, stamp, path)
 			upstream := c.Sources[0].parse([]string{line})
 			if err = s.record(ctx, item.cfg, append([]Event{item.event}, upstream...), "", "", false); err != nil {
 				t.Fatal(err)
@@ -185,14 +185,15 @@ func TestForwardedDownloadAudit(t *testing.T) {
 			if d, err := s.Board(ctx, url.Values{"tab": {"events"}}); err != nil || d.Total != 0 {
 				t.Fatal(d.Events, err)
 			}
-			q := url.Values{"tab": {"audit"}, "fold": {"true"}, "operation": {"files_download"}}
+			q := url.Values{"tab": {"audit"}, "fold": {"true"}, "operation": {"files_download"}, "path": {"test.json"}}
 			d, err := s.Board(ctx, q)
 			if err != nil || d.Total != 1 || len(d.Events) != 1 {
 				t.Fatal(d.Events, err)
 			}
 			panel := d.Events[0]
 			cpa := panel.PossibleForward
-			if cpa == nil || cpa.Source != "CPA" || cpa.IP != "172.22.0.1" ||
+			if cpa == nil || cpa.Target != "test.json" || panel.Target != cpa.Target ||
+				cpa.Audit.Duration != "8ms" || panel.Audit.Duration != "1ms" || cpa.Source != "CPA" || cpa.IP != "172.22.0.1" ||
 				panel.Source != "CPAMP" || panel.IP != "203.0.113.9" || panel.Peer != "172.24.0.1" {
 				t.Fatal(cpa, panel)
 			}
@@ -222,11 +223,12 @@ func TestPossiblePanelForwards(t *testing.T) {
 		t.Fatal(err)
 	}
 	panel := Event{At: time.Now().Unix() - 120, Source: "CPAMP", IP: "203.0.113.9", Method: "GET",
-		Path: "/v0/management/auth-files", Operation: "files_list", Kind: "access", Status: 200}
+		Path: "/v0/management/auth-files/download", Operation: "files_download", Target: "one.json", Kind: "access", Status: 200}
 	upstream := panel
 	upstream.Source, upstream.IP = "CPA", "172.22.0.1"
 	var events []Event
 	for _, change := range []func(*Event){
+		func(e *Event) { e.Target = "two.json" },
 		func(e *Event) { e.At++ }, func(e *Event) { e.Risk = true },
 		func(e *Event) { e.Status = 401 }, func(e *Event) { e.Source = "CPAMP" },
 		func(e *Event) { e.Operation = "" }, func(e *Event) { e.IP = "203.0.113.10" },
@@ -772,7 +774,7 @@ func TestSecurityCenterCursorAndReplay(t *testing.T) {
 	if err = s.Save(ctx, c, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
-	s.Observe(httptest.NewRequest("GET", "/v0/management/config", nil), 401, false)
+	s.Observe(httptest.NewRequest("GET", "/v0/management/config", nil), 401, false, time.Millisecond)
 	if len(s.inbox) > 0 {
 		t.Fatal("still enabled")
 	}
@@ -1122,7 +1124,9 @@ func TestSecurityCenterStorageAndLateEvents(t *testing.T) {
 	if err = s.record(ctx, s.cfg.Load(), []Event{e}, "key", "two", false); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Stop(ctx, "peer"); err != nil {
+	off := *s.Settings().Config
+	off.Mode = "off"
+	if err = s.Save(ctx, off, "peer"); err != nil {
 		t.Fatal(err)
 	}
 }

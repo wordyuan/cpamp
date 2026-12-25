@@ -36,7 +36,7 @@ function demoEvents(now: number): SecurityEvent[] {
       ['change', 200, '/v0/management/logs', 'DELETE', 'logs_clear'],
       ['ban', 0, 'manual/permanent', 'ban'],
     ] as const)[i % 17];
-    const Source = Path.startsWith('/usage-service/') ? 'CPAMP' : 'CPA';
+    const Source = Path.startsWith('/usage-service/') || Operation === 'files_fields' || Operation === 'files_status' ? 'CPAMP' : 'CPA';
     return {
       Reason: Kind === 'ban' ? '重复探测敏感路径' : undefined,
       ID: i + 1, Peer: '', At: now - 30 - (i < 80 ? i * 984 : i * 7900), Source, Kind, Status, Path,
@@ -44,6 +44,13 @@ function demoEvents(now: number): SecurityEvent[] {
       Region: ['中国 · 广东省 · 深圳市', '日本 · 大阪府 · 大阪市', '美国 · 加利福尼亚州 · 旧金山'][i % 3],
       ISP: i % 3 === 0 ? '中国电信' : '',
       Method, Operation,
+      Target: Operation?.startsWith('files_') && Operation !== 'files_list' ? 'demo-' + i + '.json' : undefined,
+      Audit: Operation ? {
+        Duration: (i % 80 + 1) + 'ms',
+        ...(Source === 'CPAMP' && { UserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/132.0.0.0', Language: 'zh-CN', Protocol: 'HTTP/1.1' }),
+        ...(Operation === 'files_fields' && { Priority: 0, Weight: 5 }),
+        ...(Operation === 'files_status' && { Disabled: false }),
+      } : undefined,
       Risk: i % 9 === 0 && (Kind === 'auth' || Kind === 'change'),
     };
   });
@@ -74,7 +81,7 @@ export function demoBoard(q: Query): Board {
   const Since = now - q.days * 86400;
   const events = q.tab === 'active' ? [] : demoEvents(now).filter(e => e.At >= Since && (!q.ip || e.IP === q.ip) && (!q.kind || e.Kind === q.kind)
     && (!q.operation || e.Operation === q.operation)
-    && (!q.source || e.Source === q.source) && (!q.path || e.Path === q.path || e.Reason === q.path)
+    && (!q.source || e.Source === q.source) && (!q.path || e.Path === q.path || e.Reason === q.path || (q.tab === 'audit' && e.Target === q.path))
     && (!q.status || String(e.Status) === q.status)
     && (q.tab === 'bans' || q.tab === 'audit' ? listKinds[q.tab].includes(e.Kind) : isSecurityEvent(e)));
   const suspicious = events.filter(isSecurityEvent);

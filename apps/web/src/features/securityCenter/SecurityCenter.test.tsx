@@ -12,6 +12,10 @@ import { ManualBanDialog } from './ManualBanDialog';
 import { Settings } from './Settings';
 import { empty } from './security';
 
+vi.mock('@/components/ui/Drawer', () => ({
+  Drawer: ({ children, onClose }: { children: ReactNode; onClose: () => void }) =>
+    <aside><button onClick={onClose}>Close</button>{children}</aside>,
+}));
 vi.mock('@/components/ui/Modal', () => ({
   Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <>{children}{footer}</>,
 }));
@@ -115,50 +119,132 @@ describe('SecurityCenter', () => {
     }
   });
 
-  it('requires the cleanup password only on confirmation and clears it on scope change or rejection', async () => {
+  it('unlocks settings once, shares the session with cleanup and locks on expiry', async () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
-    board.Bridge = false;
-    vi.stubGlobal('window', { clearTimeout });
+    const summary = { ...board, Bridge: false, SettingsPasswordRequired: true, Config: { Mode: 'observe', HasTrustedSource: false } };
+    const storage = new Map<string, string>();
+    const sessionStorage = {
+      getItem: (k: string) => storage.get(k),
+      setItem: (k: string, value: string) => storage.set(k, value),
+      removeItem: (k: string) => storage.delete(k),
+    };
+    vi.stubGlobal('window', { clearTimeout, sessionStorage, location: { origin: '/demo' } });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(isDemoMode).mockReturnValue(false);
-    const get = vi.mocked(axios.get).mockResolvedValue({ data: board });
-    const plan = { Scope: 'both', Count: 8, ThroughID: 12 };
+    const get = vi.mocked(axios.get).mockImplementation(async url => ({
+      data: url.endsWith('/settings') ? board : url.endsWith('/status') ? { State: 'unconfigured' } : summary,
+    }));
+    const plan = { Scope: 'events', Count: 8, ThroughID: 12 };
     const post = vi.mocked(axios.post)
-      .mockResolvedValueOnce({ data: { ...plan, Scope: 'events', PasswordRequired: true } })
-      .mockResolvedValueOnce({ data: { ...plan, PasswordRequired: true } })
-      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { code: 'invalid_cleanup_password' } } })
-      .mockResolvedValueOnce({ data: plan });
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { code: 'invalid_settings_password' } } })
+      .mockResolvedValueOnce({ data: { Token: 'temporary-token' } })
+      .mockResolvedValueOnce({ data: plan })
+      .mockResolvedValueOnce({ data: plan })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { code: 'settings_session_required' } } });
     let view!: ReactTestRenderer;
     try {
       await act(async () => { view = create(<SecurityCenterPage />); });
       const button = (label: string) => view.root.findAllByType('button').find(b =>
         b.findAllByType('span').some(v => v.children.includes(label)))!;
-      await act(async () => button('安全设置').props.onClick());
-      await act(async () => button('清理记录').props.onClick());
-      const input = () => view.root.findByType(HistoryCleanupDialog).findByType('input');
+      const input = () => view.root.findByProps({ type: 'password' });
       const enter = (value: string) => input().props.onChange({ target: { value } });
-      expect(input().props.type).toBe('password');
-      expect(button('确认清理').props.disabled).toBe(true);
-      await act(async () => enter('previous'));
-      const range = view.root.findByType(HistoryCleanupDialog).findByType(Select);
-      await act(async () => range.props.onChange('both'));
-      expect(input().props.value).toBe('');
-      expect(post.mock.calls[1][1]).toEqual({ Scope: 'both' });
+      const submit = () => view.root.findByProps({ id: 'security-settings-login' }).props.onSubmit({ preventDefault: vi.fn() });
+      expect(button('紧急停用')).toBeUndefined();
+      await act(async () => button('安全设置').props.onClick());
+      expect(view.root.findAllByType(Settings)).toHaveLength(0);
+      expect(button('验证并进入').props.disabled).toBe(true);
       await act(async () => enter('wrong'));
-      await act(async () => button('确认清理').props.onClick());
+      await act(async () => submit());
       expect(input().props.value).toBe('');
-      expect(button('确认清理').props.disabled).toBe(true);
-      expect(JSON.stringify(view.toJSON())).toContain('清理密码错误');
+      expect(JSON.stringify(view.toJSON())).toContain('密码错误');
+      expect(storage.size).toBe(0);
       await act(async () => enter(' correct '));
-      expect(button('确认清理').props.disabled).toBe(false);
+      await act(async () => submit());
+      expect(post.mock.calls[1][0]).toMatch(/settings\/session$/);
+      expect(post.mock.calls[1][1]).toEqual({ Password: ' correct ' });
+      expect([...storage.values()].join()).not.toContain('correct');
+      expect([...storage.values()].join()).toContain('temporary-token');
+      expect(get.mock.calls.find(call => call[0].endsWith('/settings'))?.[1]?.headers).toMatchObject({
+        'X-Security-Session': 'temporary-token',
+      });
+      await act(async () => button('清理记录').props.onClick());
+      expect(view.root.findAllByProps({ type: 'password' })).toHaveLength(0);
       await act(async () => button('确认清理').props.onClick());
-      expect(post.mock.calls[3][0]).toMatch(/history\/clear$/);
-      expect(post.mock.calls[3][1]).toEqual({ ...plan, Password: ' correct ' });
+      expect(post.mock.calls[3][1]).toEqual(plan);
+      expect(post.mock.calls[3][2]?.headers).toMatchObject({ 'X-Security-Session': 'temporary-token' });
+      await act(async () => button('返回').props.onClick());
+      await act(async () => button('安全设置').props.onClick());
+      expect(view.root.findAllByType(Settings)).toHaveLength(1);
+      expect(post).toHaveBeenCalledTimes(4);
+      await act(async () => button('清理记录').props.onClick());
+      expect(view.root.findAllByType(Settings)).toHaveLength(0);
       expect(view.root.findAllByType(HistoryCleanupDialog)).toHaveLength(0);
+      expect(input().props.value).toBe('');
+      expect(storage.size).toBe(0);
     } finally {
       await act(async () => view?.unmount());
       get.mockReset();
       post.mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('clears the settings token on logout and revokes it only for the same account and service', async () => {
+    const { settingsSession, endSettingsSession } = await import('./settingsSession');
+    const storage = new Map<string, string>();
+    const sessionStorage = {
+      getItem: (k: string) => storage.get(k),
+      setItem: (k: string, value: string) => storage.set(k, value),
+      removeItem: (k: string) => storage.delete(k),
+    };
+    const revoke = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', revoke);
+    vi.stubGlobal('window', { location: { origin: 'https://manager.test' }, sessionStorage });
+    try {
+      const session = settingsSession('https://manager.test', 'key');
+      session.save('token', true);
+      expect(settingsSession('https://other.test', 'key').read()).toBe('');
+      expect(settingsSession('https://manager.test', 'another').read()).toBe('');
+      endSettingsSession('key');
+      expect(storage.size).toBe(0);
+      expect(session.read()).toBe('');
+      expect(revoke).toHaveBeenCalledWith('/usage-service/security-center/settings/session', expect.objectContaining({
+        method: 'DELETE', headers: { Authorization: 'Bearer key', 'X-Security-Session': 'token' },
+      }));
+      session.save('transient', false);
+      expect(session.read()).toBe('transient');
+      expect(storage.size).toBe(0);
+      endSettingsSession('key');
+      expect(session.read()).toBe('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('allows switching off only from settings even when the overview fails', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Bridge = false;
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    const get = vi.mocked(axios.get).mockRejectedValueOnce(new Error()).mockResolvedValue({ data: board });
+    const put = vi.mocked(axios.put).mockResolvedValue({ data: { ok: true } });
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      expect(button('紧急停用')).toBeUndefined();
+      expect(button('安全设置').props.disabled).toBeFalsy();
+      await act(async () => button('安全设置').props.onClick());
+      await act(async () => view.root.findByProps({ role: 'tab', id: 'security-mode-off' }).props.onClick());
+      await act(async () => button('保存设置').props.onClick());
+      expect(put.mock.calls[0][1]).toMatchObject({ Mode: 'off' });
+    } finally {
+      await act(async () => view?.unmount());
+      get.mockReset();
+      put.mockReset();
       vi.mocked(isDemoMode).mockReturnValue(true);
       vi.unstubAllGlobals();
     }
@@ -203,7 +289,8 @@ describe('SecurityCenter', () => {
     const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
     const event = board.Events!.find(e => e.Operation === 'files_download')!;
     const upstream = { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1' };
-    const panel = { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1' };
+    const panel = { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1',
+      Audit: { Duration: '16ms', UserAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0 Edg/132.0.1', Language: 'zh-CN' } };
     board.Bridge = false;
     vi.mocked(isDemoMode).mockReturnValue(false);
     const get = vi.mocked(axios.get).mockResolvedValueOnce({ data: board })
@@ -226,6 +313,15 @@ describe('SecurityCenter', () => {
       expect(rows()).toHaveLength(1);
       expect(rows()[0].findAllByType('td')[2].children).toContain('203.0.113.9');
       expect(view.root.findByType('details').findByType('small').children).toContain('172.22.0.1');
+      expect(rows()[0].findByProps({ title: event.Target }).children).toContain(event.Target);
+      await act(async () => rows()[0].findByType('button').props.onClick());
+      const drawer = view.root.findByType('aside');
+      expect(drawer.findAllByType('section')).toHaveLength(2);
+      expect(drawer.findAllByType('dd').flatMap(el => el.children)).toEqual(expect.arrayContaining([
+        event.Target, '16ms', upstream.Audit?.Duration, 'Windows', 'Edge 132.0.1', 'zh-CN', '172.22.0.1',
+      ]));
+      await act(async () => drawer.findByType('button').props.onClick());
+      expect(view.root.findAllByType('aside')).toHaveLength(0);
       const toggle = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '折叠疑似转发 · 1')!;
       await act(async () => toggle.props.onChange(false));
       expect(get.mock.lastCall?.[1]?.params).toMatchObject({ tab: 'audit', fold: false, page: 1 });
@@ -251,7 +347,7 @@ describe('SecurityCenter', () => {
         view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
           demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={vi.fn()} />);
       });
-      const download = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '下载凭证')!;
+      const download = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '读取凭证文件')!;
       const button = (label: string) => view.root.findAllByType('button').find(b =>
         b.findAllByType('span').some(v => v.children.includes(label)))!;
       expect(download().props.checked).toBe(true);
