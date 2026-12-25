@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,91 @@ func TestCPAAuditMetadata(t *testing.T) {
 		}
 		if denied, ok := parseLine(strings.Replace(line, "200 | 12ms", "403 | unknown", 1), time.UTC); !ok || denied.Target != "" || denied.Audit != (AuditDetail{}) {
 			t.Fatal(denied)
+		}
+	}
+}
+
+// 只采集 CPA 或关闭全部管理操作时，面板不应请求额外设备信息。
+func TestPanelClientHintsRequireEnabledAudit(t *testing.T) {
+	var s Service
+	c := defaults()
+	c.Mode = "observe"
+	c.Sources[1].Enabled = false
+	s.cfg.Store(&c)
+	if s.PanelClientHints() != "" {
+		t.Fatal("panel source disabled")
+	}
+	c.Sources[1].Enabled = true
+	c.DisabledOperations = []string{"other_read", "other_write"}
+	for _, op := range operationRoutes {
+		if !slices.Contains(c.DisabledOperations, op) {
+			c.DisabledOperations = append(c.DisabledOperations, op)
+		}
+	}
+	if s.PanelClientHints() != "" {
+		t.Fatal("all audit operations disabled")
+	}
+	c.DisabledOperations = slices.DeleteFunc(c.DisabledOperations, func(op string) bool { return op == "yaml_read" })
+	if s.PanelClientHints() == "" {
+		t.Fatal("one enabled operation should request hints")
+	}
+}
+
+// 系统合约号和 Windows 发行版本不同。提示缺失或有歧义时保留平台名。
+func TestPanelClientHints(t *testing.T) {
+	h := make(http.Header)
+	h.Set("Sec-CH-UA-Platform", `"Windows"`)
+	for version, want := range map[string]string{
+		"": "Windows", `"0.0.0"`: "Windows", `"1.0.0"`: "Windows 10", `"10.0.0"`: "Windows 10",
+		`"12.0.0"`: "Windows", `"13.0.0"`: "Windows 11", `"19.0.0"`: "Windows 11", "15.0.0": "Windows",
+	} {
+		h.Set("Sec-CH-UA-Platform-Version", version)
+		if got := hintedSystem(h); got != want {
+			t.Errorf("system for %q = %q, want %q", version, got, want)
+		}
+	}
+	h.Set("Sec-CH-UA-Platform", `"Android"`)
+	h.Set("Sec-CH-UA-Platform-Version", `"15.0.0"`)
+	h.Set("Sec-CH-UA", `"Not;A=Brand";v="99", "Google Chrome";v="132", "Chromium";v="132"`)
+	h.Set("Sec-CH-UA-Mobile", "?1")
+	h.Set("Sec-CH-UA-Arch", `"arm"`)
+	h.Set("Sec-CH-UA-Bitness", `"64"`)
+	var a AuditDetail
+	a.readClientHints(h)
+	if a != (AuditDetail{System: "Android 15.0.0", Client: "Google Chrome 132", Device: "Mobile", Arch: "arm", Bitness: "64"}) {
+		t.Fatal(a)
+	}
+	h.Set("Sec-CH-UA-Form-Factors", `"Tablet"`)
+	h.Set("Sec-CH-UA-Mobile", "?0")
+	h.Set("Sec-CH-UA-Full-Version-List", `"Not/A)Brand";v="8.0.0.0", "Google Chrome";v="132.0.4567.89"`)
+	var tablet AuditDetail
+	tablet.readClientHints(h)
+	if tablet.Device != "Tablet" || tablet.Client != "Google Chrome 132.0.4567.89" {
+		t.Fatal(tablet)
+	}
+}
+
+// 异常或带有敏感片段的提示不能直接入库，重复请求头也不能取首个值。
+func TestPanelRejectsUnsafeHints(t *testing.T) {
+	h := make(http.Header)
+	h.Set("Sec-CH-UA-Platform", `"Windows"`)
+	h.Add("Sec-CH-UA-Platform", `"Linux"`)
+	h.Set("Sec-CH-UA-Platform-Version", `"15.0.0"`)
+	h.Set("Sec-CH-UA-Arch", `"token=private"`)
+	h.Set("Sec-CH-UA-Bitness", `"128"`)
+	h.Set("Sec-CH-UA-Form-Factors", `"Desktop<script>"`)
+	h.Set("Sec-CH-UA-Mobile", "?0")
+	for _, brands := range []string{
+		`"Private";v="1.0.0", "Chromium";v="132"`,
+		`"Microsoft Edge";v="159.0.0.token=private"`,
+		`"Microsoft Edge";v="159", "Google Chrome";v="132"`,
+		strings.Repeat("x", 512) + `, "Google Chrome";v="132"`,
+	} {
+		h.Set("Sec-CH-UA-Full-Version-List", brands)
+		var a AuditDetail
+		a.readClientHints(h)
+		if a != (AuditDetail{}) {
+			t.Fatal(a)
 		}
 	}
 }

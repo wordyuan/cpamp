@@ -57,6 +57,11 @@ export type SecurityEvent = {
   Audit?: {
     Duration?: string;
     UserAgent?: string;
+    System?: string;
+    Client?: string;
+    Device?: 'Desktop' | 'Tablet' | 'Mobile';
+    Arch?: 'x86' | 'arm';
+    Bitness?: '32' | '64';
     Protocol?: string;
     Language?: string;
     Disabled?: boolean;

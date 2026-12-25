@@ -11,7 +11,9 @@ type Handler struct {
 	App *app.Context
 }
 
+// ManagementHTML 仅在面板审计启用时请求额外提示。空值撤销先前的请求，不触发浏览器重试。
 func (h *Handler) ManagementHTML(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Accept-CH", h.App.SecurityCenter.PanelClientHints())
 	h.App.PanelService.ServeManagementHTML(w, r, response.Error)
 }
 

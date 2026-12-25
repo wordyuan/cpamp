@@ -346,7 +346,7 @@ func isCPABuiltinManagementHead(head, rest string) bool {
 }
 
 // sanitizeUpstreamProxyHeaders removes client-supplied hop-by-hop headers,
-// upgrade and forwarding headers, cookies, and X-Management-Key when
+// upgrade and forwarding headers, panel audit hints, cookies, and X-Management-Key when
 // substituting the saved CPA management key.
 func sanitizeUpstreamProxyHeaders(header http.Header, useSavedManagementKey bool) {
 	if header == nil {
@@ -382,6 +382,12 @@ func sanitizeUpstreamProxyHeaders(header http.Header, useSavedManagementKey bool
 		"X-Real-IP",
 		"X-Url-Scheme",
 		"Front-End-Https",
+		// 面板为管理审计申请的额外设备信息不转发给 CPA。
+		"Sec-CH-UA-Platform-Version",
+		"Sec-CH-UA-Full-Version-List",
+		"Sec-CH-UA-Form-Factors",
+		"Sec-CH-UA-Arch",
+		"Sec-CH-UA-Bitness",
 	} {
 		deleteHeaderCaseInsensitive(header, name)
 	}

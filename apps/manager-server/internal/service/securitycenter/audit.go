@@ -14,6 +14,11 @@ import (
 type AuditDetail struct {
 	Duration  string `json:",omitempty"`
 	UserAgent string `json:",omitempty"`
+	System    string `json:",omitempty"`
+	Client    string `json:",omitempty"`
+	Device    string `json:",omitempty"`
+	Arch      string `json:",omitempty"`
+	Bitness   string `json:",omitempty"`
 	Language  string `json:",omitempty"`
 	Protocol  string `json:",omitempty"`
 	Disabled  *bool  `json:",omitempty"`
@@ -60,10 +65,11 @@ func (e *Event) auditQuery(raw string) {
 	}
 }
 
-// 仅面板能看到客户端头。拒绝异常值，避免队列引用完整请求头或保存鉴权信息。
+// 仅面板能看到客户端头。额外的客户端提示只保留规范化结果，原始 UA 单独做长度和敏感信息检查。
 func (e *Event) auditPanel(r *http.Request, fromCPA bool, elapsed time.Duration) {
 	e.Audit.Duration = elapsed.Round(time.Microsecond).String()
 	e.Audit.Protocol = r.Proto
+	e.Audit.readClientHints(r.Header)
 	if ua := r.UserAgent(); len(ua) <= 256 && !auditSecret.MatchString(ua) && auditAgent.MatchString(ua) {
 		e.Audit.UserAgent = strings.Clone(ua)
 	}

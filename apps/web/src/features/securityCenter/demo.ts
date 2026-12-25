@@ -16,7 +16,7 @@ export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
 
-// 列表和清理预览共用同一批演示记录，包括仅在管理审计中显示的安全设置。
+// 列表和清理预览共用演示记录，只有 CPAMP 的管理审计附带客户端提示。
 function demoEvents(now: number): SecurityEvent[] {
   const events: SecurityEvent[] = Array.from({ length: 320 }, (_, i) => {
     const [Kind, Status, Path, Method, Operation] = ([
@@ -47,7 +47,11 @@ function demoEvents(now: number): SecurityEvent[] {
       Target: Operation?.startsWith('files_') && Operation !== 'files_list' ? 'demo-' + i + '.json' : undefined,
       Audit: Operation ? {
         Duration: (i % 80 + 1) + 'ms',
-        ...(Source === 'CPAMP' && { UserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/132.0.0.0', Language: 'zh-CN', Protocol: 'HTTP/1.1' }),
+        ...(Source === 'CPAMP' && {
+          UserAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/132.0.0.0 Safari/537.36 Edg/132.0.0.0',
+          System: 'Windows 11', Client: 'Microsoft Edge 132.0.2957.115', Device: 'Desktop',
+          Arch: 'x86', Bitness: '64', Language: 'zh-CN', Protocol: 'HTTP/1.1',
+        } as const),
         ...(Operation === 'files_fields' && { Priority: 0, Weight: 5 }),
         ...(Operation === 'files_status' && { Disabled: false }),
       } : undefined,

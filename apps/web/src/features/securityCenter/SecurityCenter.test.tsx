@@ -6,6 +6,7 @@ import { isDemoMode } from '@/features/demo/demoMode';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { SecurityCenterPage } from './SecurityCenterPage';
+import { AuditDetails } from './AuditDetails';
 import { demoBoard } from './demo';
 import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
@@ -285,12 +286,40 @@ describe('SecurityCenter', () => {
     }
   });
 
+  it('prefers captured hints and keeps the original UA collapsed and local to the panel', async () => {
+    const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
+    const event = board.Events!.find(e => e.Source === 'CPAMP' && e.Audit?.UserAgent)!;
+    const upstream = board.Events!.find(e => e.Source === 'CPA' && e.Audit)!;
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => {
+        view = create(<AuditDetails event={{ ...event, PossibleForward: upstream }} onClose={() => {}} t={zh => zh} />);
+      });
+      const [panel, cpa] = view.root.findAllByType('section');
+      const values = panel.findAllByType('dd').flatMap(el => el.children);
+      expect(values).toEqual(expect.arrayContaining([
+        'Windows 11', 'Microsoft Edge 132.0.2957.115', '桌面设备', 'x86-64', '64 位',
+      ]));
+      expect(values).not.toContain(event.Audit!.UserAgent);
+      const raw = panel.findByType('details');
+      expect(raw.props.open).toBeFalsy();
+      expect(raw.findByType('summary').children).toContain('原始 User-Agent');
+      expect(raw.findByType('code').children).toContain(event.Audit!.UserAgent);
+      expect(cpa.findAllByType('details')).toHaveLength(0);
+      expect(cpa.findAllByType('dt').flatMap(el => el.children)).not.toContain('客户端');
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('requests folded audit pages and reloads the original records from page one', async () => {
     const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
     const event = board.Events!.find(e => e.Operation === 'files_download')!;
     const upstream = { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1' };
     const panel = { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1',
-      Audit: { Duration: '16ms', UserAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0 Edg/132.0.1', Language: 'zh-CN' } };
+      Audit: { Duration: '16ms', UserAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0 Safari/537.36 Edg/132.0.0.0', Language: 'zh-CN' } };
     board.Bridge = false;
     vi.mocked(isDemoMode).mockReturnValue(false);
     const get = vi.mocked(axios.get).mockResolvedValueOnce({ data: board })
@@ -318,8 +347,9 @@ describe('SecurityCenter', () => {
       const drawer = view.root.findByType('aside');
       expect(drawer.findAllByType('section')).toHaveLength(2);
       expect(drawer.findAllByType('dd').flatMap(el => el.children)).toEqual(expect.arrayContaining([
-        event.Target, '16ms', upstream.Audit?.Duration, 'Windows', 'Edge 132.0.1', 'zh-CN', '172.22.0.1',
+        event.Target, '16ms', upstream.Audit?.Duration, 'Windows', 'Microsoft Edge 132', '桌面设备', 'zh-CN', '172.22.0.1',
       ]));
+      expect(drawer.findAllByType('dt').flatMap(el => el.children)).not.toContain('系统位数');
       await act(async () => drawer.findByType('button').props.onClick());
       expect(view.root.findAllByType('aside')).toHaveLength(0);
       const toggle = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '折叠疑似转发 · 1')!;

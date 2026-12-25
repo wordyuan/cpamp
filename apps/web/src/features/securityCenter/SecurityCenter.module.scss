@@ -156,6 +156,17 @@
   }
   dt, small { color: var(--text-secondary); }
   dd { margin: 0; }
+  details { margin: -6px 0 18px; }
+  summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; }
+  code {
+    display: block;
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--surface-subtle);
+    font-size: 12px;
+    white-space: pre-wrap;
+  }
 }
 
 .reason {

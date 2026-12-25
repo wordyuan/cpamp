@@ -8,24 +8,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/adminauth"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/managerconfig"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/panel"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/proxy"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
 
-// 按生产启动顺序先注册路由再挂载安全中心。旧版独立采集配置也应保留面板的访客 IP 和请求详情。
+// 按生产启动顺序注册路由，验证客户端提示只进入面板审计，不随代理请求转发。
 func TestSecurityCenterIndependentLogs(t *testing.T) {
 	const login = "/v0/management/config"
 	const yaml = "/v0/management/config.yaml"
 	const files = "/v0/management/auth-files"
 	const refresh = `{"name":"demo.json","token":"private"}`
 	const denied = "/v0/management/api-keys"
+	const hints = "Sec-CH-UA-Platform-Version, Sec-CH-UA-Full-Version-List, Sec-CH-UA-Form-Factors, Sec-CH-UA-Arch, Sec-CH-UA-Bitness"
 	stamp := time.Now().UTC().Format(time.DateTime)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -41,6 +45,11 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 				t.Error(err)
 			}
 		case yaml:
+			for _, name := range strings.Split(hints, ", ") {
+				if r.Header.Get(name) != "" {
+					t.Errorf("unexpected client hint forwarded to CPA: %s", name)
+				}
+			}
 			w.WriteHeader(http.StatusOK)
 		case files + "/refresh":
 			if body, err := io.ReadAll(r.Body); err != nil || string(body) != refresh {
@@ -69,7 +78,17 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	mc := managerconfig.New(cfg, st, nil)
 	a := &app.Context{Config: cfg, Store: st, ManagerConfigService: mc,
 		ProxyService: proxy.New(mc, st), AdminAuthService: adminauth.New(cfg, st)}
+	a.PanelService = panel.New("", fstest.MapFS{"web/management.html": {Data: []byte("<html></html>")}})
 	h := New(a)
+	checkHints := func(want string) {
+		t.Helper()
+		page := testutil.Request(t, h, http.MethodGet, "/management.html", "", "")
+		testutil.RequireStatus(t, page, http.StatusOK)
+		if got := page.Header().Get("Accept-CH"); got != want || page.Header().Get("Critical-CH") != "" {
+			t.Fatalf("unexpected client hints: %q, want %q", got, want)
+		}
+	}
+	checkHints("")
 	s, err := securitycenter.Open(t.TempDir(), mc.ResolveSetup, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +105,7 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 		}
 		return d
 	}
+	checkHints("")
 	c := *board("").Config
 	c.Mode, c.ForwardedLogSource = "observe", "CPA"
 	c.PanelProxy = securitycenter.PanelProxy{Header: "CF-Connecting-IP", Peers: []string{"172.24.0.1"}}
@@ -94,6 +114,7 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	if err := s.Save(ctx, c, "admin"); err != nil {
 		t.Fatal(err)
 	}
+	checkHints(hints)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -111,7 +132,13 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	req.RemoteAddr = "172.24.0.1:12345"
 	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
 	req.Header.Set("CF-Connecting-IP", "203.0.113.9")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0) Chrome/159.0.0.0 Edg/159.0.0.0")
+	req.Header.Set("Sec-CH-UA-Platform", `"Windows"`)
+	req.Header.Set("Sec-CH-UA-Platform-Version", `"15.0.0"`)
+	req.Header.Set("Sec-CH-UA-Full-Version-List", `"Chromium";v="159.0.1234.5", "Microsoft Edge";v="159.0.4567.89"`)
+	req.Header.Set("Sec-CH-UA-Form-Factors", `"Desktop"`)
+	req.Header.Set("Sec-CH-UA-Arch", `"x86"`)
+	req.Header.Set("Sec-CH-UA-Bitness", `"64"`)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	testutil.RequireStatus(t, rec, http.StatusOK)
@@ -142,6 +169,8 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 	}
 	read := d.Events[7]
 	if read.Path != yaml || read.Operation != "yaml_read" || read.IP != "203.0.113.9" || read.Peer != "172.24.0.1" ||
+		read.Audit.System != "Windows 11" || read.Audit.Client != "Microsoft Edge 159.0.4567.89" ||
+		read.Audit.Device != "Desktop" || read.Audit.Arch != "x86" || read.Audit.Bitness != "64" ||
 		read.Audit.UserAgent != req.UserAgent() || read.Audit.Protocol != req.Proto || read.Audit.Duration == "" {
 		t.Fatal(read)
 	}

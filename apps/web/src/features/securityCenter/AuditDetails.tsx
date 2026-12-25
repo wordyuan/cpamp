@@ -3,13 +3,31 @@ import { Drawer } from '@/components/ui/Drawer';
 import { labels, operationDetails, type SecurityEvent, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
-// 只在打开详情时解析常见 UA，保留原文供核对。系统和客户端均为推测。
-function clientInfo(ua: string) {
-  const system = /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
-    : /Windows/i.test(ua) ? 'Windows' : /CrOS/i.test(ua) ? 'ChromeOS'
-    : /Macintosh|Mac OS X/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : undefined;
+// 旧记录和未提供提示的浏览器按原始 UA 识别。Windows NT 10.0 无法区分 Windows 10 和 11。
+function clientInfo(audit: SecurityEvent['Audit'], t: Translate) {
+  const ua = audit?.UserAgent ?? '';
+  const system = audit?.System || (
+    /Android/i.test(ua) ? 'Android' : /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+      : /Windows/i.test(ua) ? 'Windows' : /CrOS/i.test(ua) ? 'ChromeOS'
+      : /Macintosh|Mac OS X/i.test(ua) ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : undefined
+  );
+  let device = audit?.Device;
+  if (!device) {
+    if (/iPad|Tablet/i.test(ua)) device = 'Tablet';
+    else if (/iPhone|iPod|Mobile/i.test(ua)) device = 'Mobile';
+    else if (/^(Windows|macOS|Chrome ?OS)/.test(system ?? '')) device = 'Desktop';
+  }
+  const devices = { Desktop: t('桌面设备', 'Desktop'), Tablet: t('平板设备', 'Tablet'), Mobile: t('移动设备', 'Mobile') };
+  const arch = audit?.Arch === 'x86' ? (audit.Bitness === '64' ? 'x86-64' : 'x86')
+    : audit?.Arch === 'arm' ? (audit.Bitness === '64' ? 'ARM64' : 'ARM') : undefined;
+  const client = audit?.Client || browserFromUA(ua);
+  return { system, client, device: device && devices[device], arch };
+}
+
+// 先匹配 Edge 等具体品牌，再匹配兼容标识。精简 UA 的零后缀只展示主版本。
+function browserFromUA(ua: string) {
   const products = [
-    ['Edge', /(?:Edg|EdgA|EdgiOS)\/([\d.]+)/],
+    ['Microsoft Edge', /(?:Edg|EdgA|EdgiOS)\/([\d.]+)/],
     ['Opera', /OPR\/([\d.]+)/],
     ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/],
     ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/],
@@ -18,12 +36,11 @@ function clientInfo(ua: string) {
   ] as const;
   for (const [name, pattern] of products) {
     const match = ua.match(pattern);
-    if (match) return { system, client: name + ' ' + match[1] };
+    if (match) return name + ' ' + match[1].replace(/\.0\.0\.0$/, '');
   }
-  return { system, client: undefined };
 }
 
-// 同一次疑似转发分别展示两端实际记录，避免把面板请求头或耗时归到 CPA。
+// 疑似转发的两端分别展示已采集的信息，原始 UA 默认折叠供核对。
 export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onClose: () => void; t: Translate }) {
   const operations = operationDetails(t);
   const kinds = labels(t);
@@ -32,7 +49,7 @@ export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onCl
     <div className={s.auditDetails}>
       {records.map(e => {
         const a = e.Audit;
-        const { system, client } = clientInfo(a?.UserAgent ?? '');
+        const { system, client, device, arch } = clientInfo(a, t);
         const rows: [string, string | number | undefined][] = [
           [t('时间', 'Time'), new Date(e.At * 1000).toLocaleString()],
           [t('操作', 'Operation'), e.Operation && operations[e.Operation]?.label],
@@ -46,22 +63,28 @@ export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onCl
           ['IP', e.IP],
           [t('代理对端', 'Proxy peer'), e.Peer],
           [t('归属地', 'Region'), [e.Region, e.ISP].filter(Boolean).join(' · ')],
-          [t('系统（推测）', 'Likely OS'), system],
-          [t('客户端（推测）', 'Likely client'), client],
+          [t('操作系统', 'Operating system'), system],
+          [t('客户端', 'Client'), client],
+          [t('设备类型', 'Device type'), device],
+          [t('处理器架构', 'CPU architecture'), arch],
+          [t('系统位数', 'Platform bitness'), a?.Bitness && a.Bitness + t(' 位', '-bit')],
           [t('请求协议', 'Protocol'), a?.Protocol],
           [t('首选语言', 'Language'), a?.Language],
-          ['User-Agent', a?.UserAgent],
         ];
         return <section key={e.ID}>
           <h3>{e.Source} · {kinds[e.Kind]}</h3>
           <dl>{rows.map(([label, value]) => value !== undefined && value !== '' && <Fragment key={label}>
             <dt>{label}</dt><dd>{value}</dd>
           </Fragment>)}</dl>
+          {a?.UserAgent && <details>
+            <summary>{t('原始 User-Agent', 'Raw User-Agent')}</summary>
+            <code>{a.UserAgent}</code>
+          </details>}
         </section>;
       })}
       <small>{t(
-        '仅展示采集到的字段。CPA 访问日志没有客户端请求头或正文。客户端信息可伪造，请求值不代表变更已生效。',
-        'Only captured fields are shown. CPA access logs omit client headers and bodies. Client information can be spoofed. Requested values do not confirm a change.'
+        '系统、客户端和设备信息根据请求头推测，可能被伪造。CPA 访问日志没有客户端请求头或正文。请求值不代表变更已生效。',
+        'OS, client and device details are inferred from headers and can be spoofed. CPA access logs omit client headers and bodies. Requested values do not confirm a change.'
       )}</small>
     </div>
   </Drawer>;
