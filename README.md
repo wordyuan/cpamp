@@ -1,3 +1,97 @@
+<!-- ip-stats:start -->
+# CPAMP · `ip-stats` fork
+
+[简体中文](README_CN.md) · [Docker deployment and upgrades](#docker-deployment-and-upgrades) · [IP databases](#client-ip-location) · [Switch back to upstream](#client-ip-filtering-and-rollback) · [Upstream README](#upstream-readme)
+
+> [!IMPORTANT]
+> Use **`ghcr.io/wordyuan/cpamp:latest`** for this fork. The installation scripts, images and online demo in the upstream README below are for the upstream version.
+
+## What this fork adds
+
+Compared with the merged upstream `maint/1.14` branch, **New** marks a new page or tab and **Enhanced** marks changes to an existing page.
+
+| Type | Where to find it | What you can do |
+| --- | --- | --- |
+| **New** | Usage Analytics → Client IP Analysis | Rank IPs by cost, review requests, tokens, models, locations and ISPs, and open the requests for an IP. |
+| **New** | [Security Center](deploy/security-center/README.md) | Review security events and management audits separately. Group suspected forwarded requests before pagination, clear history by scope and optionally manage bans through Fail2ban. |
+| **New** | [IP databases](#client-ip-location) | Choose official or custom data separately for IPv4 and IPv6. Upload XDB files, map fields, compare lookups and switch databases without restarting. |
+| **Enhanced** | Request Monitor | Filter by client IP and view IP and session ID in separate columns. Live requests show the Fast flag and client and upstream protocols. |
+| **Enhanced** | Credential Management | Edit weights in list or card view and check whether the current routing strategy uses them. |
+| **Enhanced** | System → [Software updates](docs/update-check.md) | Check this fork or an upstream release channel. Changing the channel affects checks and notifications only. The deployed image stays the same. |
+
+### Docker deployment and upgrades
+
+Existing installations of this fork can keep their ports, keys and writable `/data` mount. If you use the [sample Compose file](docker-compose.manager.yml) or the upstream examples below, set `image` for **`cpa-manager-plus`** to `ghcr.io/wordyuan/cpamp:latest`. Keep the CPA gateway image unchanged.
+
+<details>
+<summary>Upgrade command, cleanup password and trusted proxy settings</summary>
+
+This fork publishes images manually through [GitHub Actions](.github/workflows/docker-publish.yml). Once the image is published, run the command below from the deployment directory. If you use `-f`, specify the same Compose and override files as before.
+
+```bash
+docker compose up -d --pull always --no-build --no-deps cpa-manager-plus
+```
+
+- **Security Center** is off by default. Start in observation mode to review logs. Upgrading removes the old independent collection policy and preserves enabled log sources and history. Host bans require the [Fail2ban bridge](deploy/security-center/README.md).
+- **Cleanup password** is optional. The sample service already includes `CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"` under `environment`. Add that line to older Compose files if needed. Set the variable in the deployment directory’s `.env` and recreate the container to require the password for manual cleanup. Leave it unset or empty to skip the extra password prompt.
+- **Trusted proxies** are configured separately. For Usage Analytics and Request Monitor, set `USAGE_TRUSTED_PROXY_IP` only for a single dedicated trusted proxy, using the peer IP seen by CPA. For management audits, [test the client IP](deploy/security-center/README.md#面板客户端-ip) in the CPAMP log source settings.
+
+</details>
+
+### Client IP location
+
+Usage Analytics and Security Center share local [ip2region](https://github.com/lionsoul2014/ip2region) data. Individual IPs show the district and ISP badge when available. Regional rankings group IPs by city. Lookups never send IPs to third parties or modify stored events. The location and ISP may refer to a proxy exit.
+
+<details>
+<summary>Official updates, custom XDB field mapping and storage</summary>
+
+Open **IP databases** from the sidebar or client IP ranking. Configure IPv4 and IPv6 separately.
+
+- **Official** uses an installed snapshot and falls back to the bundled files if the snapshot is missing or invalid. **Check IP database** contacts the official GitHub repository on demand. **Update now** downloads only changed files. Keep the page open while the server verifies file sizes, Git object IDs and test lookups. Failed updates preserve the previous files. Active custom databases remain in use.
+- **Custom** accepts one XDB file per upload, up to 512 MiB. Check the reverse proxy upload limit. Compare Official and Custom using the same public IP. When replacing a custom file, compare **Active** and **Pending** results. Review the raw fields and select **Save and apply**. No restart is required. Failed validation keeps the previous database active. Only inactive files can be deleted.
+
+| Field layout | Column order, separated by `\|` |
+| --- | --- |
+| Standard · 5 fields | Country, province, city, ISP, country code |
+| Legacy · 5 fields | Country, region, province, city, ISP |
+| Extended · 6 fields | Country, province, city, district, town, ISP |
+
+The preview defaults to Standard for five fields and Extended for six. For other field counts or orders, choose **Custom mapping**. Number columns from 1, counting empty fields. Select at least one column and use each column only once. Test lookups can also show the town, two-letter country code, longitude, latitude and ASN.
+
+For `中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通`, map country to 1, province to 3, city to 4, district to 5, town to 6, longitude to 7, latitude to 8 and ISP to 9. Skip column 2 and leave country code and ASN unmapped.
+
+Persist `ipregion/` in the data directory (default `/data/ipregion/` in Docker) for settings, uploads and official snapshots. Each IP version keeps the latest upload and retains the active file until the switch. Allow space for both files. If a custom database cannot be restored at startup, the service falls back to the official source and displays a warning.
+
+Docker includes a bundled snapshot. For native deployments, point `CPAMP_IP2REGION_DIR` to a directory containing the official five-field `ip2region_v4.xdb` and `ip2region_v6.xdb` files. Missing databases leave public addresses of the affected IP version unknown. Local addresses remain identifiable.
+
+</details>
+
+### Client IP filtering and rollback
+
+> [!WARNING]
+> **Run cleanup only when switching back to an upstream image.** Stop Manager Server, back up the data directory and use this fork’s image to remove the client IP index. With a trusted proxy, the index depends on a SQLite function provided by this fork. Upstream versions may fail to write events without it. Upgrading this fork or merging upstream code requires no cleanup.
+
+<details>
+<summary>Index behavior and rollback commands</summary>
+
+After HTTP starts listening, the server builds a SQLite expression index using the same `USAGE_TRUSTED_PROXY_IP` rules as the request filters. Initial creation and changes to the trusted proxy, including removal, scan historical events and hold a write lock. This can delay collector startup. Unchanged configurations reuse the index. If creation fails, the server logs the error and filters still resolve addresses using the current configuration.
+
+```bash
+docker compose run --rm --no-deps cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path /data/usage.sqlite
+```
+
+For native installs, run `cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path <database-path>`. This option removes only this fork’s client IP index. Switch versions immediately after success. Restarting this fork recreates the index.
+
+</details>
+
+---
+
+## Upstream README
+
+The original CPAMP instructions follow. To deploy this fork, use [this fork’s image and upgrade steps](#docker-deployment-and-upgrades).
+
+<!-- ip-stats:end -->
+
 <div align="center">
 
 <picture>
@@ -207,37 +301,8 @@ Recommended CPA version: `v7.3.4+`. The HTTP usage queue needs `v6.10.8+`.
 
 ## Data, Privacy, And Security
 
-### Client IP filtering and rollback
-
-After HTTP starts listening, this fork builds a SQLite expression index using the same `USAGE_TRUSTED_PROXY_IP` rules as the request filters. Initial creation and changes to the trusted proxy, including its removal, scan historical events and hold a write lock. This can delay collector startup. Unchanged configurations reuse the index. If creation fails, the server logs the error and queries still resolve addresses using the current configuration.
-
-**Before switching to an upstream image**, stop Manager Server, back up the data directory and run the following command with this fork’s image. With a trusted proxy, the index depends on a SQLite function provided by this fork. Versions without the function may fail to write events. Merging upstream changes into this fork requires no cleanup.
-
-```bash
-docker compose run --rm --no-deps cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path /data/usage.sqlite
-```
-
-For native installs, run `cpa-manager-plus cleanup-derived --drop-client-ip-index --db-path <database-path>`. This option removes only this fork’s client IP index. Switch versions immediately after success. Restarting this fork recreates the index.
-
-### Client IP location
-
-Usage Analytics looks up distinct client IPs locally with [ip2region](https://github.com/lionsoul2014/ip2region). A badge next to the location shows the ISP when available. Both the approximate location and ISP may refer to a proxy exit. Lookups never send IPs to a third party or change stored events.
-
-Docker includes a pinned database snapshot. For standalone deployments, set `CPAMP_IP2REGION_DIR` to a directory containing the official five-field `ip2region_v4.xdb` and `ip2region_v6.xdb` files. Missing databases leave public addresses of that family unknown. Local addresses remain identifiable.
-
-Open **IP databases** from the sidebar or client IP ranking. Security Center and Usage Analytics share these settings. Choose a source separately for IPv4 and IPv6.
-
-- **Official** follows installed snapshots and falls back to the bundled directory. **Check IP database** contacts the official GitHub repository on demand. **Update now** downloads only changed files. Keep the page open until the server verifies file sizes, Git object IDs and test lookups. Failed updates keep the active database intact.
-- **Custom** accepts one IPv4 or IPv6 XDB file per upload, up to 512 MiB. Check your reverse proxy upload limit. Test a public IP to compare Official and Custom. While replacing a file, compare the active and pending custom results before choosing **Save and apply**. Switching requires no restart. Only inactive uploads can be deleted.
-
-The default five-field layout is country, province, city, ISP and country code. For legacy files choose country, region, province, city and ISP. The six-field layout is country, province, city, district, town and ISP. For other field counts or orders, use **Custom mapping**. Choose at least one column from the pipe-delimited sample. Column numbers start at 1 and include empty fields. Unmapped columns are ignored. Test lookups also show the two-letter country code, longitude, latitude and ASN when mapped and available. Usage Analytics and Security Center show the district for individual IPs when available. Test lookups can also show the town. Regional rankings group IPs by city.
-
-Persist `ipregion/` in the writable data directory (default `/data/ipregion/` in Docker) for settings, uploads and official snapshots. Allow space for old and new files during replacement. Each IP version keeps the latest upload and retains any active custom file until the switch. If the selected database cannot be restored on startup, the service falls back to the official source and displays a warning.
-
-### Data protection
-
 - CPAMP does not phone home, include analytics SDKs, or require account registration.
-- External calls are limited to the CPA gateway and integrations you explicitly configure or trigger, such as OAuth, provider checks, plugin releases, model price sync, and IP database updates.
+- External calls are limited to the CPA gateway and integrations you explicitly configure or trigger, such as OAuth, provider checks, plugin releases, and model price sync.
 - Request history, configuration, model prices, inspection history, and automation state stay in local files.
 - CPA Management Keys are encrypted before SQLite persistence; backups require the SQLite files and `data.key`.
 - Normal APIs and JSONL exports expose redacted failure summaries, never raw failure bodies or stored raw JSON.
