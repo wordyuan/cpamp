@@ -15,7 +15,10 @@ import { empty } from './security';
 vi.mock('@/components/ui/Modal', () => ({
   Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <>{children}{footer}</>,
 }));
-vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('axios', () => ({ default: {
+  get: vi.fn(), post: vi.fn(), put: vi.fn(),
+  isAxiosError: (err: { isAxiosError?: boolean }) => err?.isAxiosError === true,
+} }));
 vi.mock('@/services/api/usageService', () => ({ normalizeUsageServiceBase: () => '/demo' }));
 vi.mock('@/stores', () => ({ useAuthStore: () => 'demo' }));
 vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
@@ -82,6 +85,7 @@ describe('SecurityCenter', () => {
       expect(post.mock.calls[1][1]).toEqual({ Scope: 'both' });
       expect(post).toHaveBeenCalledTimes(2);
       expect(JSON.stringify(view.toJSON())).toContain('预计清理 15 条记录');
+      expect(view.root.findAllByType('input').some(input => input.props.type === 'password')).toBe(false);
       await act(async () => button('确认清理').props.onClick());
       expect(post.mock.calls[2][0]).toMatch(/history\/clear$/);
       expect(post.mock.calls[2][1]).toEqual(plan);
@@ -102,6 +106,55 @@ describe('SecurityCenter', () => {
       await act(async () => view.root.findByProps({ role: 'tab', id: 'security-ban-view-bans' }).props.onClick());
       expect(button('清理记录')).toBeUndefined();
       expect(post).toHaveBeenCalledTimes(4);
+    } finally {
+      await act(async () => view?.unmount());
+      get.mockReset();
+      post.mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('requires the cleanup password only on confirmation and clears it on scope change or rejection', async () => {
+    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
+    board.Bridge = false;
+    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    const get = vi.mocked(axios.get).mockResolvedValue({ data: board });
+    const plan = { Scope: 'both', Count: 8, ThroughID: 12 };
+    const post = vi.mocked(axios.post)
+      .mockResolvedValueOnce({ data: { ...plan, Scope: 'events', PasswordRequired: true } })
+      .mockResolvedValueOnce({ data: { ...plan, PasswordRequired: true } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 403, data: { code: 'invalid_cleanup_password' } } })
+      .mockResolvedValueOnce({ data: plan });
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      await act(async () => button('安全设置').props.onClick());
+      await act(async () => button('清理记录').props.onClick());
+      const input = () => view.root.findByType(HistoryCleanupDialog).findByType('input');
+      const enter = (value: string) => input().props.onChange({ target: { value } });
+      expect(input().props.type).toBe('password');
+      expect(button('确认清理').props.disabled).toBe(true);
+      await act(async () => enter('previous'));
+      const range = view.root.findByType(HistoryCleanupDialog).findByType(Select);
+      await act(async () => range.props.onChange('both'));
+      expect(input().props.value).toBe('');
+      expect(post.mock.calls[1][1]).toEqual({ Scope: 'both' });
+      await act(async () => enter('wrong'));
+      await act(async () => button('确认清理').props.onClick());
+      expect(input().props.value).toBe('');
+      expect(button('确认清理').props.disabled).toBe(true);
+      expect(JSON.stringify(view.toJSON())).toContain('清理密码错误');
+      await act(async () => enter(' correct '));
+      expect(button('确认清理').props.disabled).toBe(false);
+      await act(async () => button('确认清理').props.onClick());
+      expect(post.mock.calls[3][0]).toMatch(/history\/clear$/);
+      expect(post.mock.calls[3][1]).toEqual({ ...plan, Password: ' correct ' });
+      expect(view.root.findAllByType(HistoryCleanupDialog)).toHaveLength(0);
     } finally {
       await act(async () => view?.unmount());
       get.mockReset();

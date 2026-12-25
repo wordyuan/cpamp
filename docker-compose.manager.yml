@@ -15,6 +15,8 @@ services:
       # a stable admin key. If omitted, the first startup log prints a generated key once.
       # Optional: set CPA_MANAGER_DATA_KEY or CPA_MANAGER_DATA_KEY_FILE only when you
       # manage this encryption key outside the /data volume.
+      # Optional second password for manually clearing Security Center history.
+      CPAMP_SECURITY_CLEANUP_PASSWORD: "${CPAMP_SECURITY_CLEANUP_PASSWORD:-}"
       USAGE_COLLECTOR_MODE: "auto"
       # Optional for a single trusted reverse proxy. Use the exact peer IP seen
       # by CPA only if no other client can reach CPA from that address.

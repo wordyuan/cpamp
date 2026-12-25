@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
 import { Select } from '@/components/ui/Select';
 import { demoHistoryCount } from './demo';
@@ -14,20 +16,26 @@ interface Props {
   onCleared: (count: number) => void;
 }
 
-// 演示模式只统计本地样本。真实预览绑定当前范围，切换时撤销旧请求，提交失败后需重新预览。
+// 密码仅在当前清理弹窗中输入。切换范围时撤销旧预览并清空密码，演示模式只统计本地样本。
 export function HistoryCleanupDialog({ api, initialScope, t, onClose, onCleared }: Props) {
   const [scope, setScope] = useState<HistoryScope>(initialScope);
   const [preview, setPreview] = useState<HistoryPreview>();
   const [error, setError] = useState<'preview' | 'clear'>();
+  const [password, setPassword] = useState('');
+  const [wrongPassword, setWrongPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const request = useRef<AbortController | null>(null);
   const count = api ? preview?.Count : demoHistoryCount(scope);
+  const canConfirm = !!api && !!preview?.Count && preview.Scope === scope && (!preview.PasswordRequired || password !== '');
+
   useEffect(() => {
     if (!api) return;
     const controller = new AbortController();
     request.current = controller;
     setPreview(undefined);
+    setPassword('');
+    setWrongPassword(false);
     setError(undefined);
     api.previewHistory(scope, controller.signal).then(
       result => { if (!controller.signal.aborted) setPreview(result); },
@@ -36,19 +44,24 @@ export function HistoryCleanupDialog({ api, initialScope, t, onClose, onCleared 
     return () => controller.abort();
   }, [api, scope, revision]);
 
-  // 仅确认服务器预览过的记录，保留预览之后写入的事件，包括延迟采集的旧日志。
+  // 服务端明确拒绝密码时可以重新输入。结果不确定时必须重新预览，避免重复清理。
   async function confirm() {
     const signal = request.current?.signal;
-    if (!api || !signal || signal.aborted || busy || !preview?.Count || scope !== preview.Scope) return;
+    if (!canConfirm || !signal || signal.aborted || busy) return;
     setBusy(true);
+    setPassword('');
     try {
-      const result = await api.clearHistory(preview, signal);
+      const result = await api.clearHistory(preview, signal, preview.PasswordRequired ? password : undefined);
       if (!signal.aborted) onCleared(result.Count);
-    } catch {
+    } catch (err) {
       if (signal.aborted) return;
+      setBusy(false);
+      if (preview.PasswordRequired && axios.isAxiosError(err) && err.response?.data?.code === 'invalid_cleanup_password') {
+        setWrongPassword(true);
+        return;
+      }
       setPreview(undefined);
       setError('clear');
-      setBusy(false);
     }
   }
 
@@ -56,7 +69,7 @@ export function HistoryCleanupDialog({ api, initialScope, t, onClose, onCleared 
     footer={<>
       <Button variant="secondary" disabled={busy} onClick={onClose}>{t('取消', 'Cancel')}</Button>
       {error ? <Button onClick={() => setRevision(n => n + 1)}>{t('重新预览', 'Preview again')}</Button>
-        : <Button variant="danger" loading={busy} disabled={!api || !preview?.Count || preview.Scope !== scope}
+        : <Button variant="danger" loading={busy} disabled={!canConfirm}
           onClick={() => void confirm()}>{t('确认清理', 'Confirm cleanup')}</Button>}
     </>}>
     <div className={s.banDialog}>
@@ -81,6 +94,15 @@ export function HistoryCleanupDialog({ api, initialScope, t, onClose, onCleared 
         : <div role="status">{count === undefined ? t('正在统计…', 'Counting…') : count
           ? t('预计清理 ', 'Records to clear · ') + count.toLocaleString() + t(' 条记录', '')
           : t('没有可清理的记录。', 'No records to clear.')}</div>}
+      {preview?.PasswordRequired && !!preview.Count && <Input
+        label={t('清理密码', 'Cleanup password')} type="password" autoComplete="off"
+        value={password} disabled={busy} required
+        error={wrongPassword ? t('清理密码错误，请重新输入。', 'Incorrect cleanup password. Try again.') : undefined}
+        onChange={event => {
+          setPassword(event.target.value);
+          setWrongPassword(false);
+        }}
+      />}
     </div>
   </Modal>;
 }

@@ -103,7 +103,7 @@ export type Filters = { ip: string; kind: string; operation: string; status: str
 export const empty = { ip: '', kind: '', operation: '', status: '', source: '', path: '' };
 export type Tab = 'overview' | 'events' | 'audit' | 'bans';
 export type HistoryScope = 'events' | 'audit' | 'both';
-export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number };
+export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number; PasswordRequired?: boolean };
 export type Paging = { page: number; pageSize: number };
 export type Query = Filters & Paging & { tab: Tab | 'active'; days: number; fold?: boolean };
 export type Translate = (zh: string, en: string) => string;
@@ -212,7 +212,7 @@ export function operationDetails(t: Translate): Record<string, { label: string; 
   };
 }
 
-// 历史清理只提交预览返回的范围、记录上限和总数，不附带页面筛选条件。
+// 历史清理只提交预览范围、上限和总数。可选的清理密码仅随确认请求正文发送。
 export function securityApi(base: string, key: string) {
   const url = normalizeUsageServiceBase(base).replace(/\/+$/, '') + '/usage-service/security-center';
   const options = { headers: { Authorization: 'Bearer ' + key }, timeout: 12000 };
@@ -228,8 +228,8 @@ export function securityApi(base: string, key: string) {
     stop: () => axios.post(url + '/stop', {}, options),
     previewHistory: async (Scope: HistoryScope, signal: AbortSignal) =>
       (await axios.post<HistoryPreview>(url + '/history/preview', { Scope }, { ...options, signal })).data,
-    clearHistory: async (preview: HistoryPreview, signal: AbortSignal) =>
-      (await axios.post<HistoryPreview>(url + '/history/clear', preview, { ...options, signal })).data,
+    clearHistory: async ({ Scope, ThroughID, Count }: HistoryPreview, signal: AbortSignal, Password?: string) =>
+      (await axios.post<HistoryPreview>(url + '/history/clear', { Scope, ThroughID, Count, Password }, { ...options, signal })).data,
     save: (config: Config) => axios.put(url, config, options),
     previewProxy: async (proxy: PanelProxy) =>
       (await axios.post<ProxyPreview>(url + '/proxy/preview', proxy, options)).data,

@@ -1,10 +1,13 @@
 package securitycenter
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"os"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
@@ -12,8 +15,12 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/securitycenter"
 )
 
-// New 仅接受管理员密钥。清理接口按预览范围提交，不接受任意 SQL、封禁目标或查询条件。
+// New 要求管理员鉴权。配置清理密码后仅在提交时额外校验，预览只返回是否需要密码。
 func New(a *app.Context) http.HandlerFunc {
+	password := os.Getenv("CPAMP_SECURITY_CLEANUP_PASSWORD")
+	passwordRequired := password != ""
+	expected := sha256.Sum256([]byte(password))
+
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if !middleware.AuthorizeAdmin(w, r, a.AdminAuthService) {
@@ -65,14 +72,29 @@ func New(a *app.Context) http.HandlerFunc {
 			if !decode(&input) {
 				return
 			}
-			data, err = s.PreviewHistory(r.Context(), input.Scope)
+			var preview securitycenter.HistoryPreview
+			preview, err = s.PreviewHistory(r.Context(), input.Scope)
+			data = struct {
+				securitycenter.HistoryPreview
+				PasswordRequired bool `json:",omitempty"`
+			}{preview, passwordRequired}
 		case "POST /usage-service/security-center/history/clear":
-			var input securitycenter.HistoryPreview
+			var input struct {
+				securitycenter.HistoryPreview
+				Password string
+			}
 			if !decode(&input) {
 				return
 			}
-			err = s.ClearHistory(r.Context(), input, peer)
-			data = input
+			if passwordRequired {
+				got := sha256.Sum256([]byte(input.Password))
+				if subtle.ConstantTimeCompare(got[:], expected[:]) != 1 {
+					response.JSON(w, http.StatusForbidden, map[string]string{"code": "invalid_cleanup_password"})
+					return
+				}
+			}
+			err = s.ClearHistory(r.Context(), input.HistoryPreview, peer)
+			data = input.HistoryPreview
 		case "POST /usage-service/security-center/proxy/preview":
 			var proxy securitycenter.PanelProxy
 			if !decode(&proxy) {
