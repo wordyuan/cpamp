@@ -21,6 +21,7 @@ import { AiProvidersVertexEditPage } from '@/pages/AiProvidersVertexEditPage';
 import { OAuthPage } from '@/pages/OAuthPage';
 import { UsageAnalyticsPage } from '@/pages/UsageAnalyticsPage';
 import { UsageMaintenancePage } from '@/pages/UsageMaintenancePage';
+import { IpDatabasePage } from '@/features/ipDatabase/IpDatabasePage';
 import { SecurityCenterPage } from '@/features/securityCenter/SecurityCenterPage';
 import { MonitoringCenterPage } from '@/pages/MonitoringCenterPage';
 import { AccountActionCandidatesPage } from '@/pages/AccountActionCandidatesPage';
@@ -205,6 +206,14 @@ const mainRoutes: RouteObject[] = [
     element: (
       <EmbeddedManagerGate>
         <SecurityCenterPage />
+      </EmbeddedManagerGate>
+    ),
+  },
+  {
+    path: '/ip-database',
+    element: (
+      <EmbeddedManagerGate>
+        <IpDatabasePage />
       </EmbeddedManagerGate>
     ),
   },

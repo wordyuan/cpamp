@@ -99,7 +99,6 @@ import {
   type UsageTimelinePoint,
   type UsageTrendMetricKey,
 } from './usageAnalyticsModel';
-import { IpRegionUpdate } from './IpRegionUpdate';
 import { useUsageAnalytics } from './useUsageAnalytics';
 import { UsageSummarySection } from './components/UsageSummaryCards';
 import {
@@ -3558,12 +3557,11 @@ function UsageAnalyticsPageInner() {
                 <h2>{t('usage_analytics.client_ip_rank_title')}</h2>
                 <p>{clientIPRankContext}</p>
               </div>
-              <IpRegionUpdate
-                key={usage.serviceBase}
-                base={usage.serviceBase}
-                onUpdated={usage.refresh}
-                refreshing={usage.loading}
-              />
+              <div className={styles.ipUpdate}>
+                <Button size="sm" variant="secondary" onClick={() => navigate('/ip-database')}>
+                  {t('nav.ip_database')}
+                </Button>
+              </div>
               <div className={styles.apiSearchBar}>
                 <IconSearch size={16} />
                 <input

@@ -225,9 +225,14 @@ Usage Analytics looks up distinct client IPs locally with [ip2region](https://gi
 
 Docker includes a pinned database snapshot. For standalone deployments, set `CPAMP_IP2REGION_DIR` to a directory containing the official five-field `ip2region_v4.xdb` and `ip2region_v6.xdb` files. Missing databases leave public addresses of that family unknown. Local addresses remain identifiable.
 
-Select **Check IP database** in the client IP ranking to compare both local files with the official ip2region repository on GitHub. **Update now** downloads only changed files. Keep the page open until the update completes. The server verifies sizes, Git object IDs and test lookups before switching databases and refreshing the ranking. Failed updates leave the active database intact.
+Open **IP databases** from the sidebar or client IP ranking. Security Center and Usage Analytics share these settings. Choose a source separately for IPv4 and IPv6.
 
-The service stores snapshots under `ipregion/` in its writable data directory (default `/data/ipregion/` in Docker). Allow space for a complete new snapshot. Restarts prefer the installed snapshot and fall back to the bundled directory if it is missing or invalid. IP database checks run only on demand.
+- **Official** follows installed snapshots and falls back to the bundled directory. **Check IP database** contacts the official GitHub repository on demand. **Update now** downloads only changed files. Keep the page open until the server verifies file sizes, Git object IDs and test lookups. Failed updates keep the active database intact.
+- **Custom** accepts one IPv4 or IPv6 XDB file per upload, up to 512 MiB. Check your reverse proxy upload limit. Test a public IP to compare Official and Custom. While replacing a file, compare the active and pending custom results before choosing **Save and apply**. Switching requires no restart. Only inactive uploads can be deleted.
+
+The default five-field layout is country, province, city, ISP and country code. For legacy files choose country, region, province, city and ISP. The six-field layout is country, province, city, district, town and ISP. For other field counts or orders, use **Custom mapping**. Choose at least one column from the pipe-delimited sample. Column numbers start at 1 and include empty fields. Unmapped columns are ignored. Test lookups also show the two-letter country code, longitude, latitude and ASN when mapped and available. Usage Analytics and Security Center show the district for individual IPs when available. Test lookups can also show the town. Regional rankings group IPs by city.
+
+Persist `ipregion/` in the writable data directory (default `/data/ipregion/` in Docker) for settings, uploads and official snapshots. Allow space for old and new files during replacement. Each IP version keeps the latest upload and retains any active custom file until the switch. If the selected database cannot be restored on startup, the service falls back to the official source and displays a warning.
 
 ### Data protection
 

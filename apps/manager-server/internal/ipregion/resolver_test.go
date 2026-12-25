@@ -8,17 +8,53 @@ import (
 
 func TestIPRegionParse(t *testing.T) {
 	for raw, want := range map[string]Result{
-		"中国|广东省|深圳市| 中国电信 |CN":           {Region: "中国 · 广东省 · 深圳市", ISP: "中国电信"},
-		"中国|北京市|北京市|0|CN":                {Region: "中国 · 北京市"},
-		"Japan|Tokyo|0| |JP":             {Region: "Japan · Tokyo"},
-		"Japan|Tokyo|0|Reserved|JP":      {Region: "Japan · Tokyo"},
-		"Japan|Tokyo|0|WIDE Project|JP":  {Region: "Japan · Tokyo", ISP: "WIDE Project"},
+		"中国|广东省|深圳市| 中国电信 |CN":           {Region: "中国 · 广东省 · 深圳市", ISP: "中国电信", Alpha2Code: "CN"},
+		"中国|北京市|北京市|0|CN":                {Region: "中国 · 北京市", Alpha2Code: "CN"},
+		"Japan|Tokyo|0| |JP":             {Region: "Japan · Tokyo", Alpha2Code: "JP"},
+		"Japan|Tokyo|0|Reserved|JP":      {Region: "Japan · Tokyo", Alpha2Code: "JP"},
+		"Japan|Tokyo|0|WIDE Project|JP":  {Region: "Japan · Tokyo", ISP: "WIDE Project", Alpha2Code: "JP"},
 		"Reserved|Reserved|Reserved|0|0": {},
-		"0|0|0|Provider|US":              {ISP: "Provider"},
+		"0|0|0|Provider|US":              {ISP: "Provider", Alpha2Code: "US"},
 		"invalid":                        {},
 	} {
-		if got := parseRegion(raw); got != want {
+		if got := (Layout{Format: standard}).parse(raw); got != want || got.DisplayRegion() != want.Region {
 			t.Errorf("parseRegion(%q) = %+v, want %+v", raw, got, want)
+		}
+	}
+}
+
+// 经度和纬度是独立可选列，零值、负值和小数精度均按原串保留。
+func TestMappedNetworkFields(t *testing.T) {
+	layout := Layout{Format: "mapped", Mapping: map[string]int{
+		"country": 1, "province": 3, "city": 4, "district": 5, "township": 6, "longitude": 7, "latitude": 8, "isp": 9,
+	}}
+	got := layout.parse("中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通")
+	if got.Longitude != "117.1" || got.Latitude != "36.7" || got.ISP != "中国联通" || got.Region != "中国 · 山东省 · 济南市" || got.DisplayRegion() != "中国 · 山东省 · 济南市 · 历下区" || got.Alpha2Code != "" || got.ASN != "" {
+		t.Fatalf("nine fields: %+v", got)
+	}
+	layout = Layout{Format: "mapped", Mapping: map[string]int{"longitude": 1, "latitude": 2, "alpha2_code": 3, "asn": 4}}
+	if got := layout.parse("0|-22.5000|0|Reserved"); got != (Result{Longitude: "0", Latitude: "-22.5000"}) {
+		t.Fatalf("coordinates: %+v", got)
+	}
+}
+
+// 单个 IP 最多显示到区县，城市汇总不分区县。乡镇不能代替缺失的区县。
+func TestDisplayRegion(t *testing.T) {
+	const city = "中国 · 山东省 · 济南市"
+	for _, tc := range []struct{ raw, group, display string }{
+		{"中国|山东省|济南市| 历下区 |泉城路街道|联通", city, city + " · 历下区"},
+		{"中国|山东省|济南市||泉城路街道|联通", city, city},
+		{"中国|山东省|济南市|  |0|联通", city, city},
+		{"中国|山东省|济南市|0|0|联通", city, city},
+		{"中国|山东省|济南市|Reserved|0|联通", city, city},
+		{"中国|山东省|济南市|济南市|0|联通", city, city},
+		{"中国|北京市|北京市|海淀区|0|联通", "中国 · 北京市", "中国 · 北京市 · 海淀区"},
+		{"0|0|0|历下区|0|联通", "", "历下区"},
+		{"0|0|0|0|泉城路街道|联通", "", ""},
+	} {
+		got := (Layout{Format: extended}).parse(tc.raw)
+		if got.Region != tc.group || got.DisplayRegion() != tc.display || got.ISP != "联通" {
+			t.Errorf("%q: group %q, display %q, ISP %q", tc.raw, got.Region, got.DisplayRegion(), got.ISP)
 		}
 	}
 }
@@ -55,6 +91,13 @@ func TestIPRegionOfflineDatabases(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+	for i, name := range names {
+		single, err := openSingle(filepath.Join(dir, name), i, Layout{Format: standard})
+		if err != nil {
+			t.Fatalf("open bundled %s: %v", name, err)
+		}
+		single.Close()
+	}
 	for _, ip := range []string{"113.92.157.29", "240e:3b7:3272:d8d0:db09:c067:8d59:539e"} {
 		got := r.Lookup(ip)
 		if got.Region == "" || got.Region == "local" || r.Lookup(ip) != got {

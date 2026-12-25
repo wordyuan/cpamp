@@ -6,7 +6,7 @@ import { IconRefreshCw } from '@/components/ui/icons';
 import { isDemoMode } from '@/features/demo/demoMode';
 import { monitoringAnalyticsApi, type IpRegionPlan } from '@/services/api/usageService';
 import { useAuthStore } from '@/stores';
-import styles from './UsageAnalyticsPage.module.scss';
+import styles from './IpDatabasePage.module.scss';
 
 type Props = {
   base: string;
@@ -36,7 +36,7 @@ export function IpRegionUpdate({ base, onUpdated, refreshing }: Props) {
     };
   }, [base, key, demo]);
 
-  // 等正在执行的排行请求结束再刷新，避免同一请求被进行中的查询合并。
+  // 等当前管理请求结束后刷新文件状态，避免更新后的读取被正在执行的操作跳过。
   useEffect(() => {
     if (!refreshing && refreshPending.current) {
       refreshPending.current = false;
@@ -44,16 +44,17 @@ export function IpRegionUpdate({ base, onUpdated, refreshing }: Props) {
     }
   }, [refreshing, onUpdated, message]);
 
-  if (!base || !key) return null;
+  if (!demo && (!base || !key)) return null;
 
   // 检查结果与确认操作绑定，发生错误时必须重新检查。
   const run = async (action: 'check' | 'update') => {
     if (request.current || (action === 'update' && !plan)) return;
-    // 演示操作在创建请求前返回，离开页面后可以重新体验更新流程。
+    // 演示操作仅通知页面更新内存中的样本，不下载真实文件。
     if (demo) {
       if (action === 'update') {
         setPlan(null);
         setMessage('ip_region_demo_updated');
+        onUpdated();
       } else if (message === 'ip_region_demo_updated' || message === 'ip_region_current') {
         setMessage('ip_region_current');
       } else {

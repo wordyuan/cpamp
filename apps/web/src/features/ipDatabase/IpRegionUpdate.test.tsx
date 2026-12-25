@@ -56,7 +56,7 @@ describe('IP database updates', () => {
     expect(view.root.findAllByType('button')).toHaveLength(1);
     expect(mocks.checkIpRegion).not.toHaveBeenCalled();
     expect(mocks.updateIpRegion).not.toHaveBeenCalled();
-    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('only checks on demand and skips installation for unchanged files', async () => {

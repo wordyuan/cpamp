@@ -16,6 +16,7 @@ import (
 type Item struct {
 	Label, Region, ISP string
 	N, Last, High      int64
+	cityRegion         string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
 }
 
 type Dashboard struct {
@@ -33,9 +34,10 @@ type Dashboard struct {
 }
 
 type overviewEntry struct {
-	ready chan struct{}
-	data  Dashboard
-	until time.Time
+	ready      chan struct{}
+	data       Dashboard
+	until      time.Time
+	generation uint64
 }
 
 // 列表统一限制单次返回量，越界时回到有效末页。
@@ -110,7 +112,7 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 	return d, err
 }
 
-// 每个时间范围只允许一个加载者，失败不缓存，等待方可独立取消。
+// 每个时间范围只允许一个加载者，失败不缓存。切换 IP 库后旧概览中的地区统计立即失效。
 func (s *Service) cachedOverview(ctx context.Context, days int64, q url.Values) (Dashboard, error) {
 	for {
 		s.overviewMu.Lock()
@@ -125,12 +127,13 @@ func (s *Service) cachedOverview(ctx context.Context, days int64, q url.Values) 
 				continue
 			}
 		}
-		if entry != nil && time.Now().Before(entry.until) {
+		generation := s.regions.Generation()
+		if entry != nil && entry.generation == generation && time.Now().Before(entry.until) {
 			d := entry.data
 			s.overviewMu.Unlock()
 			return d, nil
 		}
-		entry = &overviewEntry{ready: make(chan struct{})}
+		entry = &overviewEntry{ready: make(chan struct{}), generation: generation}
 		s.overviews[days] = entry
 		s.overviewMu.Unlock()
 		d, err := s.queryBoard(ctx, days, q)
@@ -174,7 +177,7 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	return where, args
 }
 
-// 分组数量相同时按最近出现时间和地址排序，避免翻页时相同排名随机换序。
+// IP 行显示到区县，保留同一次查询的城市名供汇总。数量相同时按最近出现时间和地址排序。
 func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, offset int) ([]Item, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ip,count(*),max(at),sum(risk) FROM events WHERE `+filter+
 		" GROUP BY ip ORDER BY 2 DESC,3 DESC,ip ASC LIMIT ? OFFSET ?", append(args, size, offset)...)
@@ -190,7 +193,8 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 		}
 		if s.regions != nil {
 			r := s.regions.Lookup(it.Label)
-			it.Region, it.ISP = r.Region, r.ISP
+			it.Region, it.ISP = r.DisplayRegion(), r.ISP
+			it.cityRegion = r.Region
 		}
 		items = append(items, it)
 	}
@@ -238,7 +242,7 @@ func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, so
 	return pairs, rows.Err()
 }
 
-// 分页行和本页折叠的 CPA 详情读取同一快照，只为返回的记录解析归属地。
+// 分页行和本页折叠的 CPA 详情读取同一快照，统一按 IP 展示到区县。
 func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, where string, args ...any) ([]Event, error) {
 	rows, err := tx.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where, args...)
 	if err != nil {
@@ -255,14 +259,14 @@ func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, where 
 		e.Eligible = cfg.eligible(ip)
 		if s.regions != nil && e.IP != "" {
 			r := s.regions.Lookup(e.IP)
-			e.Region, e.ISP = r.Region, r.ISP
+			e.Region, e.ISP = r.DisplayRegion(), r.ISP
 		}
 		events = append(events, e)
 	}
 	return events, rows.Err()
 }
 
-// 管理审计可按折叠后的可见行分页，来源或 IP 筛选始终返回原始记录。
+// 概览按城市汇总地区。管理审计可按折叠后的可见行分页，来源或 IP 筛选始终返回原始记录。
 func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Dashboard, error) {
 	d := Dashboard{Now: time.Now().Unix(), Step: 3600}
 	if days > 1 {
@@ -311,7 +315,7 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		}
 		regions := map[string]int64{}
 		for _, v := range d.IPs {
-			regions[v.Region] += v.N
+			regions[v.cityRegion] += v.N
 		}
 		for label, n := range regions {
 			d.Regions = append(d.Regions, Item{Label: label, N: n})

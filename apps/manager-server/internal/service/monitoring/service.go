@@ -4168,7 +4168,7 @@ type clientIPStatAccumulator struct {
 	latencySamples int64
 }
 
-// 先合并同一 IP 的模型和计费分组，每个地址只查询一次归属地和运营商。
+// 先合并同一 IP 的模型和计费分组，每个地址只查询一次，归属地有区县时显示到区县。
 func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
 	grouped := map[string]*clientIPStatAccumulator{}
 	for _, stat := range stats {
@@ -4217,7 +4217,7 @@ func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map
 	result := make([]ClientIPStatRow, 0, len(grouped))
 	for _, entry := range grouped {
 		location := s.IPRegions.Lookup(entry.row.ClientIP)
-		entry.row.Region, entry.row.ISP = location.Region, location.ISP
+		entry.row.Region, entry.row.ISP = location.DisplayRegion(), location.ISP
 		entry.row.SuccessRate = ratio(entry.row.SuccessCalls, entry.row.Calls)
 		entry.row.Models = sortedAccountModelStats(entry.models)
 		if entry.latencySamples > 0 {

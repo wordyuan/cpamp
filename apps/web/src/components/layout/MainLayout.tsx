@@ -17,6 +17,7 @@ import { MainRoutes } from '@/router/MainRoutes';
 import {
   IconGithub,
   IconShieldCheck,
+  IconGlobe,
   IconSidebarAuthFiles,
   IconSidebarConfig,
   IconSidebarDashboard,
@@ -563,6 +564,12 @@ function MainLayoutContent({ routeBase = '', demoMode = false }: MainLayoutProps
           label: t('nav.security_center'),
           shortLabel: navShortLabel('nav.security_center', t('nav.security_center')),
           icon: <IconShieldCheck size={SIDEBAR_ICON_SIZE} />,
+        },
+        {
+          path: '/ip-database',
+          label: t('nav.ip_database'),
+          shortLabel: navShortLabel('nav.ip_database', t('nav.ip_database')),
+          icon: <IconGlobe size={SIDEBAR_ICON_SIZE} />,
         },
       ]
     : [];

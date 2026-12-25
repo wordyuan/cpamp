@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
@@ -14,13 +15,17 @@ import (
 
 type Handler struct{ App *app.Context }
 
-// Handle 仅允许已登录的管理员检查和安装官方库，不接受下载地址或本地路径。
+// Handle 对查询和写操作统一执行面板鉴权，不接受外部下载地址或本地路径。
 func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !middleware.AuthorizePanel(w, r, h.App.AdminAuthService) {
 		return
 	}
-	if r.Method != http.MethodPost {
+	method := http.MethodPost
+	if r.URL.Path == "/usage-service/ipregion/status" || r.URL.Path == "/usage-service/ipregion/test" {
+		method = http.MethodGet
+	}
+	if r.Method != method {
 		response.MethodNotAllowed(w)
 		return
 	}
@@ -30,7 +35,43 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 	manager := h.App.MonitoringService.IPRegions
 	var err error
+	params := r.URL.Query()
+	family, revision := params.Get("family"), params.Get("revision")
+	layout := ipregion.Layout{Format: params.Get("format")}
+	if mapping := params.Get("mapping"); mapping != "" && json.Unmarshal([]byte(mapping), &layout.Mapping) != nil {
+		response.JSON(w, http.StatusBadRequest, map[string]string{"code": "format"})
+		return
+	}
 	switch r.URL.Path {
+	case "/usage-service/ipregion/status":
+		var status [2]ipregion.DatabaseStatus
+		status, err = manager.Status()
+		if err == nil {
+			response.JSON(w, http.StatusOK, status)
+			return
+		}
+	case "/usage-service/ipregion/test":
+		var preview ipregion.Preview
+		preview, err = manager.TestIP(params.Get("ip"), family, revision, params.Get("target"), layout)
+		if err == nil {
+			response.JSON(w, http.StatusOK, preview)
+			return
+		}
+	case "/usage-service/ipregion/upload":
+		// 流式接收原始文件，限制长度和读取时间，避免大文件占满内存或长期占用操作锁。
+		if r.ContentLength > ipregion.MaxUploadSize {
+			err = ipregion.ErrTooLarge
+			break
+		}
+		controller := http.NewResponseController(w)
+		if controller.SetReadDeadline(time.Now().Add(5*time.Minute)) == nil {
+			defer controller.SetReadDeadline(time.Time{})
+		}
+		err = manager.Upload(r.Context(), family, revision, params.Get("name"), r.Body)
+	case "/usage-service/ipregion/select":
+		err = manager.Select(r.Context(), family, revision, params.Get("source"), layout)
+	case "/usage-service/ipregion/delete":
+		err = manager.DeleteCustom(r.Context(), family, revision)
 	case "/usage-service/ipregion/check":
 		var plan ipregion.Plan
 		plan, err = manager.Check(r.Context())
@@ -47,15 +88,23 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		err = manager.Apply(r.Context(), input.Version)
-		if err == nil {
-			response.JSON(w, http.StatusOK, map[string]bool{"updated": true})
-			return
-		}
 	default:
 		http.NotFound(w, r)
 		return
 	}
 	switch {
+	case err == nil:
+		response.JSON(w, http.StatusOK, map[string]bool{"updated": true})
+	case errors.Is(err, ipregion.ErrTooLarge):
+		response.JSON(w, http.StatusRequestEntityTooLarge, map[string]string{"code": "too_large"})
+	case errors.Is(err, ipregion.ErrDatabase):
+		response.JSON(w, http.StatusBadRequest, map[string]string{"code": "database"})
+	case errors.Is(err, ipregion.ErrInput):
+		response.JSON(w, http.StatusBadRequest, map[string]string{"code": "input"})
+	case errors.Is(err, ipregion.ErrFormat):
+		response.JSON(w, http.StatusBadRequest, map[string]string{"code": "format"})
+	case errors.Is(err, ipregion.ErrActive):
+		response.JSON(w, http.StatusConflict, map[string]string{"code": "active"})
 	case errors.Is(err, ipregion.ErrBusy):
 		response.JSON(w, http.StatusConflict, map[string]string{"code": "busy"})
 	case errors.Is(err, ipregion.ErrChanged):

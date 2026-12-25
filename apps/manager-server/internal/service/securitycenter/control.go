@@ -90,10 +90,10 @@ func (s *Service) Control(ctx context.Context, cmd Command, peer string) (Result
 		if err == nil && len(out.Bans) > 0 {
 			// 审计库不可用时仍然返回实际名单，保留紧急解禁能力。
 			out.ReasonsUnavailable = s.loadBanReasons(ctx, out.Bans) != nil
-			// 归属地仅查询本页地址，避免让宿主机桥接接触离线库。
+			// 仅查询本页地址，按 IP 展示到区县，避免让宿主机桥接接触离线库。
 			if s.regions != nil {
 				for i, ban := range out.Bans {
-					out.Bans[i].Region = s.regions.Lookup(ban.IP).Region
+					out.Bans[i].Region = s.regions.Lookup(ban.IP).DisplayRegion()
 				}
 			}
 		}

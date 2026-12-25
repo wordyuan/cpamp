@@ -51,10 +51,9 @@ func New(appCtx *app.Context) http.Handler {
 	center := middleware.WithCORS(appCtx.Config, securitycontroller.New(appCtx))
 	mux.HandleFunc("/usage-service/security-center", center)
 	mux.HandleFunc("/usage-service/security-center/", center)
-	// IP 库更新与程序版本检查独立，两个入口均要求面板授权。
+	// IP 数据库管理接口集中在独立控制器内鉴权和分发。
 	regions := &ipregioncontroller.Handler{App: appCtx}
-	mux.HandleFunc("/usage-service/ipregion/check", middleware.WithCORS(appCtx.Config, regions.Handle))
-	mux.HandleFunc("/usage-service/ipregion/update", middleware.WithCORS(appCtx.Config, regions.Handle))
+	mux.HandleFunc("/usage-service/ipregion/", middleware.WithCORS(appCtx.Config, regions.Handle))
 	updates := &updatecheckcontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/updates", middleware.WithCORS(appCtx.Config, updates.Handle))
 	mux.HandleFunc("/usage-service/updates/", middleware.WithCORS(appCtx.Config, updates.Handle))

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,9 +16,14 @@ import (
 
 // Manager 串行处理手动检查与更新，下载期间继续使用当前查询器。
 type Manager struct {
-	op        sync.Mutex
-	mu        sync.RWMutex
-	active    *Resolver
+	op         sync.Mutex
+	mu         sync.RWMutex
+	generation uint64
+	active     *Resolver // 官方库独立更新，自定义库按协议覆盖。
+
+	choices   [2]selection
+	fallback  [2]bool
+	override  [2]*Resolver
 	root      string
 	dir       string
 	installed bool
@@ -25,7 +31,7 @@ type Manager struct {
 	client    *http.Client
 }
 
-// NewManager 优先恢复成功安装的快照。无可用库时仍允许管理员首次安装。
+// NewManager 先恢复官方快照，再独立加载每个协议已保存的数据源。
 func NewManager(bundled, dataDir string) *Manager {
 	m := &Manager{
 		root: filepath.Join(dataDir, "ipregion"),
@@ -33,6 +39,7 @@ func NewManager(bundled, dataDir string) *Manager {
 			return http.ErrUseLastResponse
 		}},
 	}
+	defer m.restoreChoices()
 	if err := m.restore(); err != nil {
 		log.Printf("restore ip2region snapshot: %v", err)
 	}
@@ -91,14 +98,33 @@ func (m *Manager) restore() error {
 	return nil
 }
 
-// Lookup 读锁覆盖文件访问，确保切换时旧文件不会被正在执行的查询使用。
-func (m *Manager) Lookup(ip string) Result {
+// Generation 供汇总缓存识别运行期间的数据源变更，未启用归属地查询时保持为零。
+func (m *Manager) Generation() uint64 {
 	if m == nil {
-		return (*Resolver)(nil).Lookup(ip)
+		return 0
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.active.Lookup(ip)
+	return m.generation
+}
+
+// Lookup 读锁覆盖文件访问，确保切换时旧文件不会被正在执行的查询使用。
+func (m *Manager) Lookup(ip string) Result {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return Result{}
+	}
+	addr = addr.Unmap()
+	if m == nil {
+		return (*Resolver)(nil).lookup(addr)
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	r := m.override[familyIndex(addr)]
+	if r == nil {
+		r = m.active
+	}
+	return r.lookup(addr)
 }
 
 // Close 等待正在安装的快照和查询完成后再关闭文件。
@@ -107,6 +133,12 @@ func (m *Manager) Close() {
 	defer m.op.Unlock()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for i, r := range m.override {
+		if r != nil {
+			r.Close()
+			m.override[i] = nil
+		}
+	}
 	if m.active != nil {
 		m.active.Close()
 		m.active = nil
@@ -162,6 +194,7 @@ func (m *Manager) install(ctx context.Context, files snapshot) error {
 	m.mu.Lock()
 	old, prev, installed := m.active, m.dir, m.installed
 	m.active, m.dir, m.ids, m.installed = next, dir, ids, true
+	m.generation++
 	m.mu.Unlock()
 	if old != nil {
 		old.Close()
