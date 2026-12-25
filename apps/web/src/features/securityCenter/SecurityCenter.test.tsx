@@ -111,39 +111,6 @@ describe('SecurityCenter', () => {
     }
   });
 
-  it('selects an enabled CPA source for independent logging without granting ban permission', async () => {
-    const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
-    const save = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    let view!: ReactTestRenderer;
-    try {
-      await act(async () => {
-        view = create(<Settings board={board} checkStatus={vi.fn().mockResolvedValue('unconfigured')}
-          demo={false} t={zh => zh} close={vi.fn()} save={save} preview={vi.fn()} previewProxy={vi.fn()} />);
-      });
-      const strategy = () => view.root.findAllByType(Select).find(v => v.props.ariaLabel === '日志采集策略')!;
-      const source = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '启用')!;
-      expect(strategy().props.value).toBe('');
-      expect(strategy().props.options).toEqual([
-        { value: '', label: '完整采集（默认）' }, { value: 'CPA', label: '独立采集 · CPA' },
-      ]);
-      await act(async () => strategy().props.onChange('CPA'));
-      expect(JSON.stringify(view.toJSON())).toContain('面板不再另存客户端 IP');
-      await act(async () => source().props.onChange(false));
-      expect(strategy().props.value).toBe('');
-      expect(strategy().props.options).toHaveLength(1);
-      await act(async () => source().props.onChange(true));
-      await act(async () => strategy().props.onChange('CPA'));
-      const submit = view.root.findAllByType('button').find(b =>
-        b.findAllByType('span').some(v => v.children.includes('保存设置')))!;
-      await act(async () => submit.props.onClick());
-      expect(save.mock.calls[0][0]).toMatchObject({ ForwardedLogSource: 'CPA', Sources: board.Config.Sources });
-    } finally {
-      await act(async () => view?.unmount());
-      vi.unstubAllGlobals();
-    }
-  });
-
   it('previews the panel proxy draft without saving or changing CPA trust', async () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
     const save = vi.fn().mockResolvedValue(undefined);
@@ -157,6 +124,7 @@ describe('SecurityCenter', () => {
       });
       const button = (label: string) => view.root.findAllByType('button').find(b =>
         b.findAllByType('span').some(v => v.children.includes(label)))!;
+      expect(view.root.findAllByType(Select).some(v => v.props.ariaLabel === '日志采集策略')).toBe(false);
       const select = view.root.findAllByType(Select).find(v => v.props.ariaLabel === '客户端 IP 来源')!;
       expect(select.props.value).toBe('');
       await act(async () => select.props.onChange('X-Real-IP'));
@@ -169,6 +137,7 @@ describe('SecurityCenter', () => {
       await act(async () => peers.props.onChange({ target: { value: '172.24.0.2' } }));
       expect(JSON.stringify(view.toJSON())).not.toContain('203.0.113.9');
       await act(async () => button('保存设置').props.onClick());
+      expect(save.mock.calls[0][0]).not.toHaveProperty('ForwardedLogSource');
       expect(save.mock.calls[0][0].PanelProxy).toEqual({ Header: 'X-Real-IP', Peers: ['172.24.0.2'] });
       expect(save.mock.calls[0][0].Sources).toEqual(board.Config.Sources);
     } finally {
@@ -177,17 +146,17 @@ describe('SecurityCenter', () => {
     }
   });
 
-  it('groups flagged rows around the panel IP and can show both original records', async () => {
+  it('requests folded audit pages and reloads the original records from page one', async () => {
     const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
     const event = board.Events!.find(e => e.Operation === 'files_download')!;
-    board.Events = [
-      { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1', PossiblePanelID: 1 },
-      { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1' },
-    ];
-    board.Total = 2;
+    const upstream = { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1' };
+    const panel = { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1' };
     board.Bridge = false;
     vi.mocked(isDemoMode).mockReturnValue(false);
-    vi.mocked(axios.get).mockResolvedValue({ data: board });
+    const get = vi.mocked(axios.get).mockResolvedValueOnce({ data: board })
+      .mockResolvedValueOnce({ data: { ...board, Total: 11, Events: board.Events } })
+      .mockResolvedValueOnce({ data: { ...board, Total: 11, Page: 2, Events: [{ ...panel, PossibleForward: upstream }] } })
+      .mockResolvedValueOnce({ data: { ...board, Total: 12, Events: [upstream, panel, ...board.Events!.slice(2)] } });
     vi.stubGlobal('window', { clearTimeout });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
@@ -195,12 +164,22 @@ describe('SecurityCenter', () => {
       await act(async () => { view = create(<SecurityCenterPage />); });
       await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-audit' }).props.onClick());
       const rows = () => view.root.findByType('tbody').findAllByType('tr');
+      expect(get.mock.lastCall?.[1]?.params).toMatchObject({ tab: 'audit', fold: true, page: 1 });
+      expect(rows()).toHaveLength(10);
+      const next = view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes('下一页')))!;
+      await act(async () => next.props.onClick());
+      expect(get.mock.lastCall?.[1]?.params).toMatchObject({ fold: true, page: 2 });
       expect(rows()).toHaveLength(1);
       expect(rows()[0].findAllByType('td')[2].children).toContain('203.0.113.9');
       expect(view.root.findByType('details').findByType('small').children).toContain('172.22.0.1');
       const toggle = view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '折叠疑似转发 · 1')!;
       await act(async () => toggle.props.onChange(false));
-      expect(rows()).toHaveLength(2);
+      expect(get.mock.lastCall?.[1]?.params).toMatchObject({ tab: 'audit', fold: false, page: 1 });
+      expect(rows()).toHaveLength(10);
+      expect(rows()[0].findAllByType('td')[2].children).toContain('172.22.0.1');
+      expect(rows()[1].findAllByType('td')[2].children).toContain('203.0.113.9');
+      expect(view.root.findAllByType('details')).toHaveLength(0);
     } finally {
       await act(async () => view?.unmount());
       vi.mocked(axios.get).mockReset();

@@ -160,6 +160,9 @@ func loadConfig(db *sql.DB) (Config, error) {
 	if json.Unmarshal([]byte(raw), &c) != nil {
 		return Config{}, errors.New("invalid security configuration")
 	}
+	// 旧版独立采集升级为双侧记录，只移除配置项，保留来源开关、历史和防护任务。
+	retiredForwarding := c.ForwardedLogSource != ""
+	c.ForwardedLogSource = ""
 	var removed []string
 	kept := c.Sources[:0]
 	for _, src := range c.Sources {
@@ -184,7 +187,7 @@ func loadConfig(db *sql.DB) (Config, error) {
 	if c.validate() != nil {
 		return Config{}, errors.New("invalid security configuration")
 	}
-	if len(removed) == 0 && !retiredModel {
+	if len(removed) == 0 && !retiredModel && !retiredForwarding {
 		return c, nil
 	}
 	data, err := json.Marshal(c)
@@ -247,8 +250,9 @@ func (s *Service) halt() {
 	}
 }
 
-// 调用方持有 actions。复制审计及面板代理设置，单独修改它们不撤销 CPA 防护任务。
+// 调用方持有 actions。忽略旧面板的独立采集选项，单独修改审计和代理设置不撤销 CPA 防护任务。
 func (s *Service) save(ctx context.Context, c Config, peer string) error {
+	c.ForwardedLogSource = ""
 	c.Sources = append([]Source{}, c.Sources...)
 	c.Rules = append([]Rule{}, c.Rules...)
 	c.Allow = append([]string{}, c.Allow...)

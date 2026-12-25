@@ -93,8 +93,8 @@ func TestPanelProxyAudit(t *testing.T) {
 	}
 }
 
-// 独立采集只接受已启用的 CPA 来源。来源尚未就绪或失联时保留面板副本，不能因其他来源正常而跳过。
-func TestIndependentPanelLogging(t *testing.T) {
+// 旧配置升级和旧面板再次保存都不能跳过转发记录，来源开关与历史记录保持不变。
+func TestRetireIndependentPanelLogging(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(t.TempDir(), nil, nil)
 	if err != nil {
@@ -102,43 +102,55 @@ func TestIndependentPanelLogging(t *testing.T) {
 	}
 	defer s.Close()
 	c := defaults()
-	c.Mode = "observe"
-	c.Sources = append(c.Sources, Source{Name: "file", Kind: "cpa", Zone: "UTC", Interval: 5, Paths: []string{"main.log"}})
-	for _, name := range []string{"CPAMP", "missing", "file"} {
-		c.ForwardedLogSource = name
-		if err := s.Save(ctx, c, "peer"); err == nil {
-			t.Fatal("accepted invalid source", name)
-		}
-	}
-	c.Sources[2].Enabled = true
-	if err := s.Save(ctx, c, "peer"); err != nil {
+	c.Mode, c.ForwardedLogSource = "observe", "CPA"
+	c.PanelProxy = PanelProxy{Header: "X-Real-IP", Peers: []string{"172.24.0.1"}}
+	raw, err := json.Marshal(c)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := s.cfg.Load()
-	r := httptest.NewRequest("GET", loginPath, nil)
-	check := func(want int) {
-		t.Helper()
-		s.Observe(r, 200, true)
-		if len(s.inbox) != want {
-			t.Fatalf("panel events got %d, want %d", len(s.inbox), want)
-		}
-		if want != 0 {
-			<-s.inbox
-		}
+	if _, err = s.db.Exec("INSERT INTO state VALUES('config',?)", string(raw)); err != nil {
+		t.Fatal(err)
 	}
-	s.report(cfg, "CPA", Health{}, nil)
-	check(1)
-	s.report(cfg, "file", Health{}, errors.New("unavailable"))
-	check(1)
-	s.report(cfg, "file", Health{More: true}, nil)
-	check(1)
-	s.report(cfg, "file", Health{}, nil)
-	check(0)
-	s.health["file"] = Health{At: time.Now().Unix() - 60}
-	check(1)
+	if _, err = s.db.Exec(insertEvent, time.Now().Unix(), "CPA", "access", "172.22.0.1", "GET", loginPath, 200, false, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(s.db)
+	if err != nil || cfg.ForwardedLogSource != "" || cfg.PanelProxy.Header != "X-Real-IP" || !cfg.Sources[1].Enabled {
+		t.Fatal(cfg, err)
+	}
+	stored, err := s.checkpoint(ctx, "config")
+	if err != nil || stored == "" || strings.Contains(stored, "ForwardedLogSource") {
+		t.Fatal(stored, err)
+	}
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	s.report(s.cfg.Load(), "CPA", Health{}, nil)
+	r := httptest.NewRequest("GET", loginPath, nil)
+	r.RemoteAddr = "172.24.0.1:1234"
+	r.Header.Set("X-Real-IP", "203.0.113.9")
+	s.Observe(r, 200, true)
+	if s.cfg.Load().ForwardedLogSource != "" || len(s.inbox) != 1 {
+		t.Fatal("forwarded panel event missing")
+	}
+	if item := <-s.inbox; item.event.IP != "203.0.113.9" {
+		t.Fatal(item.event)
+	}
+	d, err := s.Board(ctx, url.Values{"tab": {"audit"}, "source": {"CPA"}})
+	if err != nil || d.Total != 1 || d.Events[0].IP != "172.22.0.1" {
+		t.Fatal(d.Events, err)
+	}
+	c.Sources[1].Enabled = false
+	if err = s.Save(ctx, c, "peer"); err != nil {
+		t.Fatal(err)
+	}
+	s.Observe(r, 200, true)
+	if len(s.inbox) != 0 {
+		t.Fatal("disabled panel logged an event")
+	}
 }
 
-// 同一次凭证下载分别经过面板审计和 CPA 日志解析。折叠标记不得改写任一侧的地址或筛选结果。
+// 同一次凭证下载分别经过面板审计和 CPA 日志解析。折叠保留面板地址，按 IP 筛选返回任一侧原始记录。
 func TestForwardedDownloadAudit(t *testing.T) {
 	for _, header := range []string{"X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"} {
 		t.Run(header, func(t *testing.T) {
@@ -173,21 +185,22 @@ func TestForwardedDownloadAudit(t *testing.T) {
 			if d, err := s.Board(ctx, url.Values{"tab": {"events"}}); err != nil || d.Total != 0 {
 				t.Fatal(d.Events, err)
 			}
-			q := url.Values{"tab": {"audit"}}
+			q := url.Values{"tab": {"audit"}, "fold": {"true"}, "operation": {"files_download"}}
 			d, err := s.Board(ctx, q)
-			if err != nil || len(d.Events) < 2 {
+			if err != nil || d.Total != 1 || len(d.Events) != 1 {
 				t.Fatal(d.Events, err)
 			}
-			cpa, panel := d.Events[0], d.Events[1]
-			if cpa.Source != "CPA" || cpa.IP != "172.22.0.1" || cpa.PossiblePanelID != panel.ID ||
+			panel := d.Events[0]
+			cpa := panel.PossibleForward
+			if cpa == nil || cpa.Source != "CPA" || cpa.IP != "172.22.0.1" ||
 				panel.Source != "CPAMP" || panel.IP != "203.0.113.9" || panel.Peer != "172.24.0.1" {
 				t.Fatal(cpa, panel)
 			}
-			for _, e := range []Event{cpa, panel} {
+			for _, e := range []Event{*cpa, panel} {
 				q.Set("ip", e.IP)
 				filtered, err := s.Board(ctx, q)
 				if err != nil || filtered.Total != 1 || len(filtered.Events) != 1 ||
-					filtered.Events[0].ID != e.ID || filtered.Events[0].PossiblePanelID != 0 {
+					filtered.Events[0].ID != e.ID || filtered.Events[0].PossibleForward != nil {
 					t.Fatal(e.IP, filtered.Events, err)
 				}
 			}
@@ -195,39 +208,51 @@ func TestForwardedDownloadAudit(t *testing.T) {
 	}
 }
 
-// 同秒匹配仅提供显示提示，保留双侧记录；多次操作、失败及风险记录不匹配。
+// 同秒同接口仅折叠一对成功请求。跨秒、风险、失败、模糊操作和不同公网 IP 均保留原始行。
 func TestPossiblePanelForwards(t *testing.T) {
-	sources := defaults().Sources
-	panel := Event{ID: 5, At: 15, Source: "CPAMP", IP: "203.0.113.9", Method: "GET",
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	if err = s.Save(ctx, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	panel := Event{At: time.Now().Unix() - 120, Source: "CPAMP", IP: "203.0.113.9", Method: "GET",
 		Path: "/v0/management/auth-files", Operation: "files_list", Kind: "access", Status: 200}
 	upstream := panel
-	upstream.ID, upstream.Source, upstream.IP = 6, "CPA", "172.22.0.1"
-	for _, events := range [][]Event{{panel, upstream}, {upstream, panel}} {
-		markPossibleForwards(events, sources)
-		if events[0].PossiblePanelID+events[1].PossiblePanelID != panel.ID {
-			t.Fatal(events)
-		}
-	}
+	upstream.Source, upstream.IP = "CPA", "172.22.0.1"
+	var events []Event
 	for _, change := range []func(*Event){
 		func(e *Event) { e.At++ }, func(e *Event) { e.Risk = true },
 		func(e *Event) { e.Status = 401 }, func(e *Event) { e.Source = "CPAMP" },
 		func(e *Event) { e.Operation = "" }, func(e *Event) { e.IP = "203.0.113.10" },
 	} {
-		events := []Event{panel, upstream}
-		change(&events[1])
-		markPossibleForwards(events, sources)
-		if events[1].PossiblePanelID != 0 {
-			t.Fatal(events)
-		}
+		panel.At += 2
+		other := upstream
+		other.At = panel.At
+		change(&other)
+		events = append(events, panel, other)
 	}
-	events := []Event{upstream, panel, panel}
-	markPossibleForwards(events, sources)
-	if events[0].PossiblePanelID != 0 {
-		t.Fatal("ambiguous pair")
+	for _, op := range []string{"other_read", "other_write"} {
+		panel.At += 2
+		upstream.At = panel.At
+		panel.Operation, upstream.Operation = op, op
+		events = append(events, panel, upstream)
+	}
+	if err = s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Board(ctx, url.Values{"tab": {"audit"}, "fold": {"true"}, "kind": {"access"}, "pageSize": {"20"}})
+	if err != nil || d.Total != int64(len(events)) || len(d.Events) != len(events) {
+		t.Fatal(d.Events, err)
 	}
 }
 
-// 跨页的同秒请求可能有多个候选，翻页与筛选都应完整返回原始事件。
+// 同秒有多个候选时保留所有行。唯一配对只算一行，翻页和来源筛选不得遗漏其他记录。
 func TestForwardPageBoundaries(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(t.TempDir(), nil, nil)
@@ -259,25 +284,107 @@ func TestForwardPageBoundaries(t *testing.T) {
 	if err := s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
 		t.Fatal(err)
 	}
-	q := url.Values{"tab": {"audit"}, "kind": {"access"}}
+	q := url.Values{"tab": {"audit"}, "kind": {"access"}, "fold": {"true"}}
 	first, err := s.Board(ctx, q)
-	if err != nil || first.Total != 13 || len(first.Events) != 10 || first.Events[8].PossiblePanelID != first.Events[7].ID {
+	if err != nil || first.Total != 12 || len(first.Events) != 10 || first.Events[7].PossibleForward == nil {
 		t.Fatal(first.Events, err)
 	}
 	q.Set("page", "2")
 	second, err := s.Board(ctx, q)
-	if err != nil || len(second.Events) != 3 || second.Events[0].ID != first.Events[9].ID-1 {
+	if err != nil || len(second.Events) != 2 || second.Events[0].ID != first.Events[9].ID-1 {
 		t.Fatal(second.Events, err)
 	}
 	for _, e := range second.Events {
-		if e.PossiblePanelID != 0 {
+		if e.PossibleForward != nil {
 			t.Fatal(e)
 		}
 	}
 	q.Set("source", "CPA")
 	filtered, err := s.Board(ctx, q)
-	if err != nil || filtered.Total != 11 || len(filtered.Events) != 1 || filtered.Events[0].PossiblePanelID != 0 {
+	if err != nil || filtered.Total != 11 || len(filtered.Events) != 1 || filtered.Events[0].PossibleForward != nil {
 		t.Fatal(filtered.Events, err)
+	}
+}
+
+// 一对请求可跨原始分页边界。折叠按可见行分页，原始查询和清理仍计算两侧记录。
+func TestForwardVisiblePages(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c := defaults()
+	c.Mode = "observe"
+	if err = s.Save(ctx, c, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix() - 1
+	var events []Event
+	for i := range 53 {
+		panel, _ := classify(now-int64(i), "203.0.113.9", "GET", loginPath, 200)
+		panel.Source = "CPAMP"
+		upstream := panel
+		upstream.Source, upstream.IP = "CPA", "172.22.0.1"
+		switch {
+		case i == 0:
+			events = append(events, upstream)
+		case i%2 == 0:
+			events = append(events, panel, upstream)
+		default:
+			events = append(events, upstream, panel)
+		}
+	}
+	if err = s.record(ctx, s.cfg.Load(), events, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"tab": {"audit"}, "kind": {"access"}, "fold": {"true"}}
+	for _, size := range []int{10, 20, 50} {
+		q.Set("pageSize", fmt.Sprint(size))
+		for start := 0; start < 53; start += size {
+			page := start/size + 1
+			q.Set("page", fmt.Sprint(page))
+			d, err := s.Board(ctx, q)
+			if err != nil || d.Total != 53 || d.Page != page || len(d.Events) != min(size, 53-start) {
+				t.Fatal(size, page, d.Total, d.Events, err)
+			}
+			for i, e := range d.Events {
+				if e.At != now-int64(start+i) || (start+i == 0) != (e.PossibleForward == nil) {
+					t.Fatal(start, i, e)
+				}
+				if other := e.PossibleForward; other != nil && (e.Source != "CPAMP" || other.Source != "CPA" || other.At != e.At) {
+					t.Fatal(e, other)
+				}
+			}
+		}
+	}
+	q.Set("page", "99")
+	d, err := s.Board(ctx, q)
+	if err != nil || d.Page != 2 || len(d.Events) != 3 {
+		t.Fatal(d, err)
+	}
+	q.Set("fold", "false")
+	d, err = s.Board(ctx, q)
+	if err != nil || d.Total != 105 || d.Page != 3 || len(d.Events) != 5 || d.Events[0].PossibleForward != nil {
+		t.Fatal(d, err)
+	}
+	// 预览包含 105 条原始记录和一次保存设置。清理后迟到的另一侧不能匹配已清理的记录。
+	preview, err := s.PreviewHistory(ctx, "audit")
+	if err != nil || preview.Count != 106 {
+		t.Fatal(preview, err)
+	}
+	if err = s.ClearHistory(ctx, preview, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	late := events[0]
+	late.Source, late.IP = "CPAMP", "203.0.113.9"
+	if err = s.record(ctx, s.cfg.Load(), []Event{late}, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	q.Set("fold", "true")
+	d, err = s.Board(ctx, q)
+	if err != nil || d.Total != 1 || d.Page != 1 || len(d.Events) != 1 || d.Events[0].PossibleForward != nil {
+		t.Fatal(d, err)
 	}
 }
 

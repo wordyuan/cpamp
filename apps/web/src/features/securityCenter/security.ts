@@ -23,7 +23,6 @@ export type ProxyPreview = {
 
 export type Config = {
   PanelProxy?: PanelProxy;
-  ForwardedLogSource?: string;
   Mode: 'off' | 'observe' | 'protect';
   Days: number;
   Allow: string[];
@@ -53,7 +52,7 @@ export type SecurityEvent = {
   Path: string;
   Reason?: string;
   Operation?: string;
-  PossiblePanelID?: number;
+  PossibleForward?: SecurityEvent;
   Risk: boolean;
   Region: string;
   ISP: string;
@@ -106,7 +105,7 @@ export type Tab = 'overview' | 'events' | 'audit' | 'bans';
 export type HistoryScope = 'events' | 'audit' | 'both';
 export type HistoryPreview = { Scope: HistoryScope; ThroughID: number; Count: number };
 export type Paging = { page: number; pageSize: number };
-export type Query = Filters & Paging & { tab: Tab | 'active'; days: number };
+export type Query = Filters & Paging & { tab: Tab | 'active'; days: number; fold?: boolean };
 export type Translate = (zh: string, en: string) => string;
 
 // 列表筛选和演示数据共用各页可见类型。管理读写仅在标记为高风险时进入安全事件。

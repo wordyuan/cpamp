@@ -95,13 +95,10 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
   };
   const sourceNames = { api: 'CPA API', panel: 'CPAMP', cpa: 'CPA main.log' };
   const modes = { off: t('关闭', 'Off'), observe: t('仅观察', 'Observe'), protect: t('自动防护', 'Protect') };
-  const cpaSources = cfg.Sources.filter(src => src.Enabled && src.Kind !== 'panel' && src.Name.trim());
-  // 禁用、改名或更换指定日志文件时恢复完整采集，避免将转发记录交给其他 CPA。
+  // 编辑来源后清除上次试读结果，保留其他来源的采集设置。
   const update = (index: number, change: Partial<Source>) => {
     setResult('');
-    const reset = cfg.ForwardedLogSource === cfg.Sources[index].Name &&
-      (change.Enabled === false || change.Name !== undefined || change.Paths !== undefined);
-    set({ ...cfg, ForwardedLogSource: reset ? '' : cfg.ForwardedLogSource,
+    set({ ...cfg,
       Sources: cfg.Sources.map((src, i) => i === index ? { ...src, ...change } : src) });
   };
   // 额外的 CPA 日志文件默认仅观察，需单独确认来源。
@@ -249,8 +246,8 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
       </div>
       <h3>{t('日志来源', 'Log sources')}</h3>
       <small>{t(
-        'CPA 独立记录直接访问和面板转发的请求。CPAMP 记录面板本地操作、鉴权拒绝和转发失败，可在下方选择是否同时记录已转发的请求。',
-        'CPA logs direct and forwarded requests. CPAMP logs local actions, authentication rejections and proxy failures. Choose below whether to also log forwarded requests.'
+        'CPA 记录直接访问和面板转发的请求。CPAMP 保留面板解析的客户端 IP。「管理审计」默认折叠疑似转发，展开来源可查看 CPA 记录的地址。',
+        'CPA logs direct and forwarded requests. CPAMP keeps the client IP seen by the panel. Admin audit groups possible forwards by default. Expand the source to see the address logged by CPA.'
       )}</small>
       <small>{t(
         '同一台 CPA 只选 CPA API 或 CPA main.log，避免重复采集。使用 CPA API 和 CPAMP 无需挂载日志目录。',
@@ -270,8 +267,7 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
               />
             </div>
             {file && <Button variant="ghost" size="sm" onClick={() => {
-              set({ ...cfg, Sources: cfg.Sources.filter((_, j) => i !== j),
-                ForwardedLogSource: cfg.ForwardedLogSource === src.Name ? '' : cfg.ForwardedLogSource });
+              set({ ...cfg, Sources: cfg.Sources.filter((_, j) => i !== j) });
               setPaths(paths.filter((_, j) => i !== j));
               setResult('');
             }}><IconTrash2 size={15} />{t('移除', 'Remove')}</Button>}
@@ -285,27 +281,6 @@ export function Settings({ board, t, demo, checkStatus, save, preview, previewPr
               value={src.Zone} onChange={e => update(i, { Zone: e.target.value, Trusted: false, Binding: undefined })} />}
           </div>
           {src.Kind === 'panel' && <>
-            <div className={s.row}>
-              <strong>{t('日志采集策略', 'Logging strategy')}</strong>
-              <Select
-                ariaLabel={t('日志采集策略', 'Logging strategy')}
-                disabled={busy}
-                value={cfg.ForwardedLogSource ?? ''}
-                options={[
-                  { value: '', label: t('完整采集（默认）', 'Full logging (default)') },
-                  ...cpaSources.map(source => ({ value: source.Name,
-                    label: t('独立采集 · ', 'Independent logging · ') + source.Name })),
-                ]}
-                onChange={ForwardedLogSource => set({ ...cfg, ForwardedLogSource })}
-              />
-            </div>
-            <small>{cfg.ForwardedLogSource ? t(
-              '转发请求以所选 CPA 日志为准，面板不再另存客户端 IP。即使试读成功，CPA 也可能只记录内网地址。要保留面板解析的 IP，请选「完整采集」。首次轮询前、采集报错、积压或超时时仍保留面板记录。',
-              'For forwarded requests, the selected CPA log may show a private address even if the preview works. Choose Full logging to retain the client IP seen by the panel. The panel keeps a copy before the first poll and during errors, backlogs or timeouts.'
-            ) : t(
-              '完整采集保留面板解析的客户端 IP 和 CPA 记录的地址。「管理审计」可折叠疑似转发。两种策略都不影响直接访问 CPA 的记录。',
-              'Full logging retains both the client IP seen by the panel and the address logged by CPA. Admin audit can group possible forwards. Direct CPA requests are unaffected.'
-            )}</small>
             <div className={s.row}>
               <strong>{t('客户端 IP 来源', 'Client IP source')}</strong>
               <Select

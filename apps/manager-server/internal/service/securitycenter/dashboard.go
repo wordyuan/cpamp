@@ -2,8 +2,12 @@ package securitycenter
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
+	"maps"
 	"net/netip"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -193,48 +197,72 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 	return items, rows.Err()
 }
 
-// 只标记同页、同秒、固定接口一对一的成功请求，不改变原始列表、分页总数或防护计数。
-// 没有共享请求 ID，认证失败、风险事件、并发歧义和不同公网来源均不折叠。
-func markPossibleForwards(events []Event, sources []Source) {
-	kinds := make(map[string]string)
+// 先在整个筛选范围内找出同秒、同一固定操作的两条成功记录。风险记录也参与计数，
+// 避免同秒第三条记录被排除后错误配对。仅保留面板 ID 到 CPA ID 的映射。
+func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, sources []Source) (map[int64]int64, error) {
+	kinds := make(map[string]string, len(sources))
 	for _, src := range sources {
 		kinds[src.Name] = src.Kind
 	}
-	type key struct {
-		at                      int64
-		method, path, operation string
-		status                  int
+	rows, err := tx.QueryContext(ctx, `WITH candidates AS (
+		SELECT min(id) AS lo, max(id) AS hi FROM events
+		WHERE `+where+` AND `+adminActions+` AND status BETWEEN 200 AND 299
+			AND operation NOT IN ('','other_read','other_write')
+		GROUP BY at,method,path,operation,status
+		HAVING count(*)=2 AND max(risk)=0
+	)
+	SELECT a.id,a.source,a.ip,b.id,b.source,b.ip FROM candidates
+	JOIN events a ON a.id=lo JOIN events b ON b.id=hi`, args...)
+	if err != nil {
+		return nil, err
 	}
-	groups := make(map[key][]*Event)
-	for i := range events {
-		e := &events[i]
-		if e.Operation == "" || e.Operation == "other_read" || e.Operation == "other_write" ||
-			(e.Kind != "access" && e.Kind != "change") || e.Status < 200 || e.Status >= 300 {
-			continue
+	defer rows.Close()
+	pairs := make(map[int64]int64)
+	for rows.Next() {
+		var panel, upstream Event
+		if err = rows.Scan(&panel.ID, &panel.Source, &panel.IP, &upstream.ID, &upstream.Source, &upstream.IP); err != nil {
+			return nil, err
 		}
-		k := key{e.At, e.Method, e.Path, e.Operation, e.Status}
-		groups[k] = append(groups[k], e)
-	}
-	for _, group := range groups {
-		if len(group) != 2 {
-			continue
-		}
-		panel, upstream := group[0], group[1]
 		if kinds[upstream.Source] == "panel" {
 			panel, upstream = upstream, panel
 		}
 		kind := kinds[upstream.Source]
-		if kinds[panel.Source] != "panel" || (kind != "api" && kind != "cpa") || panel.Risk || upstream.Risk {
+		if kinds[panel.Source] != "panel" || (kind != "api" && kind != "cpa") {
 			continue
 		}
 		ip, err := netip.ParseAddr(upstream.IP)
 		if err == nil && (ip.IsPrivate() || ip.IsLoopback() || panel.IP == upstream.IP) {
-			upstream.PossiblePanelID = panel.ID
+			pairs[panel.ID] = upstream.ID
 		}
 	}
+	return pairs, rows.Err()
 }
 
-// 事件保留原始分页，仅为未按地址或来源筛选的列表标记疑似转发。
+// 分页行和本页折叠的 CPA 详情读取同一快照，只为返回的记录解析归属地。
+func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, where string, args ...any) ([]Event, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []Event
+	for rows.Next() {
+		var e Event
+		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason, &e.Operation); err != nil {
+			return nil, err
+		}
+		ip, _ := netip.ParseAddr(e.IP)
+		e.Eligible = cfg.eligible(ip)
+		if s.regions != nil && e.IP != "" {
+			r := s.regions.Lookup(e.IP)
+			e.Region, e.ISP = r.Region, r.ISP
+		}
+		events = append(events, e)
+	}
+	return events, rows.Err()
+}
+
+// 管理审计可按折叠后的可见行分页，来源或 IP 筛选始终返回原始记录。
 func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Dashboard, error) {
 	d := Dashboard{Now: time.Now().Unix(), Step: 3600}
 	if days > 1 {
@@ -246,12 +274,9 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		return d, nil
 	}
 	where, args := d.eventFilter(q)
-	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE "+where, args...).Scan(&d.Total); err != nil {
-		return d, err
-	}
 	if q.Get("tab") == "overview" {
-		err := s.db.QueryRowContext(ctx, `SELECT count(*) FILTER(WHERE kind='auth'),count(DISTINCT ip),
-			count(*) FILTER(WHERE kind='denied'),count(*) FILTER(WHERE risk) FROM events WHERE `+where, args...).Scan(&d.Failures, &d.Hosts, &d.Denied, &d.High)
+		err := s.db.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE kind='auth'),count(DISTINCT ip),
+			count(*) FILTER(WHERE kind='denied'),count(*) FILTER(WHERE risk) FROM events WHERE `+where, args...).Scan(&d.Total, &d.Failures, &d.Hosts, &d.Denied, &d.High)
 		if err != nil {
 			return d, err
 		}
@@ -300,57 +325,57 @@ func (s *Service) queryBoard(ctx context.Context, days int64, q url.Values) (Das
 		})
 		return d, nil
 	}
-	page, size := pagination(q, d.Total)
-	d.Page = page
-	// 只有管理审计包含可折叠的普通成功请求。前后各多读一条，跨页同秒的记录不折叠。
-	group := q.Get("tab") == "audit" && q.Get("source") == "" && q.Get("ip") == ""
-	offset, limit := (page-1)*size, size
-	if group {
-		limit++
-		if offset > 0 {
-			offset--
-			limit++
-		}
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id,at,source,kind,ip,method,path,status,risk,peer,reason,operation FROM events WHERE "+where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	// 计数、配对和分页使用相同的清理边界，避免后台采集或清理导致同一页总数与明细不符。
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return d, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var e Event
-		if err = rows.Scan(&e.ID, &e.At, &e.Source, &e.Kind, &e.IP, &e.Method, &e.Path, &e.Status, &e.Risk, &e.Peer, &e.Reason, &e.Operation); err != nil {
-			return d, err
-		}
-		d.Events = append(d.Events, e)
-	}
-	if err = rows.Err(); err != nil {
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE "+where, args...).Scan(&d.Total); err != nil {
 		return d, err
 	}
 	cfg := s.cfg.Load()
-	if group {
-		var before, after int64
-		if page > 1 && len(d.Events) > 0 {
-			before, d.Events = d.Events[0].At, d.Events[1:]
+	var pairs map[int64]int64
+	if q.Get("tab") == "audit" && q.Get("fold") == "true" && q.Get("source") == "" && q.Get("ip") == "" {
+		pairs, err = auditForwards(ctx, tx, where, args, cfg.Sources)
+		if err != nil {
+			return d, err
 		}
-		if len(d.Events) > size {
-			after, d.Events = d.Events[size].At, d.Events[:size]
-		}
-		complete := d.Events
-		for len(complete) > 0 && complete[0].At == before {
-			complete = complete[1:]
-		}
-		for len(complete) > 0 && complete[len(complete)-1].At == after {
-			complete = complete[:len(complete)-1]
-		}
-		markPossibleForwards(complete, cfg.Sources)
 	}
-	for i, e := range d.Events {
-		ip, _ := netip.ParseAddr(e.IP)
-		d.Events[i].Eligible = cfg.eligible(ip)
-		if s.regions != nil && e.IP != "" {
-			r := s.regions.Lookup(e.IP)
-			d.Events[i].Region, d.Events[i].ISP = r.Region, r.ISP
+	if len(pairs) > 0 {
+		// 只把需隐藏的 CPA ID 传回 SQLite，避免为每个配对展开一个查询参数。
+		hidden, err := json.Marshal(slices.Collect(maps.Values(pairs)))
+		if err != nil {
+			return d, err
+		}
+		where += " AND id NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(hidden))
+		d.Total -= int64(len(pairs))
+	}
+	page, size := pagination(q, d.Total)
+	d.Page = page
+	d.Events, err = s.eventRows(ctx, tx, cfg, where+" ORDER BY at DESC,id DESC LIMIT ? OFFSET ?", append(args, size, (page-1)*size)...)
+	if err != nil || len(pairs) == 0 {
+		return d, err
+	}
+	// 仅补查当前页的上游记录，保持面板行的顺序及客户端 IP。
+	panels := make(map[int64]*Event)
+	for i := range d.Events {
+		if upstreamID, ok := pairs[d.Events[i].ID]; ok {
+			panels[upstreamID] = &d.Events[i]
+		}
+	}
+	if len(panels) > 0 {
+		ids, err := json.Marshal(slices.Collect(maps.Keys(panels)))
+		if err != nil {
+			return d, err
+		}
+		details, err := s.eventRows(ctx, tx, cfg, "id IN (SELECT value FROM json_each(?))", string(ids))
+		if err != nil {
+			return d, err
+		}
+		for i := range details {
+			panels[details[i].ID].PossibleForward = &details[i]
 		}
 	}
 	return d, nil

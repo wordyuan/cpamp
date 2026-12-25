@@ -18,7 +18,7 @@ type Event struct {
 	Operation                      string `json:",omitempty"`
 	Reason                         string `json:",omitempty"`
 	Eligible                       bool
-	PossiblePanelID                int64 `json:",omitempty"`
+	PossibleForward                *Event `json:",omitempty"`
 }
 
 var (
@@ -206,28 +206,8 @@ func (p PanelProxy) Preview(r *http.Request) (map[string]string, error) {
 	return map[string]string{"IP": client, "Peer": peer, "State": state}, nil
 }
 
-// 最近一次采集成功且仍在轮询周期及容差内时，才让指定的 CPA 日志来源接管转发记录。
-// 首次采集、异常、积压和超时期间宁可保留双侧记录，避免主动丢掉面板审计。
-func (s *Service) forwardedLogReady(c *Config) bool {
-	if c.ForwardedLogSource == "" {
-		return false
-	}
-	s.healthMu.Lock()
-	h := s.health[c.ForwardedLogSource]
-	s.healthMu.Unlock()
-	if h.At == 0 || h.Error != "" || h.More {
-		return false
-	}
-	for _, src := range c.Sources {
-		if src.Name == c.ForwardedLogSource {
-			return time.Now().Unix()-h.At <= int64(src.Interval+30)
-		}
-	}
-	return false
-}
-
-// Observe 只对已收到 CPA 响应的请求执行独立采集。面板本地拒绝和代理错误仍按原规则审计。
-func (s *Service) Observe(r *http.Request, status int, fromCPA bool) {
+// Observe 保留路由现有的响应来源参数。只要启用面板采集，转发请求也按面板解析的客户端地址记录。
+func (s *Service) Observe(r *http.Request, status int, _ bool) {
 	if s == nil {
 		return
 	}
@@ -238,9 +218,6 @@ func (s *Service) Observe(r *http.Request, status int, fromCPA bool) {
 	for _, src := range c.Sources {
 		if src.Kind != "panel" || !src.Enabled {
 			continue
-		}
-		if fromCPA && s.forwardedLogReady(c) {
-			return
 		}
 		host, peer, state := c.PanelProxy.resolve(r)
 		if host == "" {

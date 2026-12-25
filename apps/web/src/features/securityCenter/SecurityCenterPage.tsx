@@ -18,7 +18,7 @@ import { HistoryCleanupDialog } from './HistoryCleanupDialog';
 import { ManualBanDialog } from './ManualBanDialog';
 import { Overview } from './Overview';
 import { Settings } from './Settings';
-import { empty, labels, listKinds, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type SecurityEvent, type Tab, type Translate } from './security';
+import { empty, labels, listKinds, operationDetails, securityApi, type Bans, type BanSummary, type Board, type Paging, type Query, type Tab, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 const initialPage = { page: 1, pageSize: 10 };
@@ -51,7 +51,7 @@ function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
   </div>;
 }
 
-// 清理预览绑定当前管理连接。清理后保留设置草稿，退出设置时再刷新列表。
+// 管理审计由服务端按折叠状态分页。清理预览绑定当前管理连接，退出设置时再刷新列表。
 export function SecurityCenterPage() {
   const { i18n } = useTranslation();
   const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
@@ -83,6 +83,7 @@ export function SecurityCenterPage() {
   const [cleared, setCleared] = useState(0);
   const cleaning = cleanupApi === api;
   const activeBans = query.tab === 'active';
+  const canFold = query.tab === 'audit' && !query.source && !query.ip;
   const adding = banApi === api && activeBans;
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(r => r + 1);
@@ -95,7 +96,8 @@ export function SecurityCenterPage() {
     async function load() {
       setLoading(true);
       try {
-        const board = demo ? demoBoard(query) : await api.board(query, signal);
+        const params = canFold ? { ...query, fold } : query;
+        const board = demo ? demoBoard(params) : await api.board(params, signal);
         if (signal.aborted) return;
         setData(board);
         setFailed(false);
@@ -130,7 +132,7 @@ export function SecurityCenterPage() {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [api, query, revision, auto, demo, busy, adding, settings, key, managerServiceBase]);
+  }, [api, query, canFold, fold, revision, auto, demo, busy, adding, settings, key, managerServiceBase]);
 
   // 当前名单与历史使用独立请求，翻页、按时间筛选历史时不反复读取宿主机。
   const showBans = activeBans && data?.Bridge;
@@ -251,10 +253,7 @@ export function SecurityCenterPage() {
   const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
   const live = data?.Bridge && bans && !demo && !busy && !banLoading;
   const refreshing = loading || (showBans && banLoading);
-  const forwards = new Map<number, SecurityEvent>();
-  for (const event of data?.Events ?? []) {
-    if (event.PossiblePanelID) forwards.set(event.PossiblePanelID, event);
-  }
+  const forwards = data?.Events?.filter(event => event.PossibleForward).length ?? 0;
   const pager = data && <Pager t={t} loading={loading} total={tab === 'overview' ? data.Hosts : data.Total}
     page={data.Page} pageSize={query.pageSize} onChange={next => setQuery({ ...query, ...next })} />;
   return <div className={s.page}>
@@ -472,12 +471,14 @@ export function SecurityCenterPage() {
     {!settings && data && tab !== 'overview' && !activeBans && <section className={s.panel}>
       <div className={s.between}>
         <h3>{tab === 'bans' ? t('封禁历史', 'Ban history') : tabs[tab]}</h3>
-        {forwards.size > 0 && <ToggleSwitch checked={fold} onChange={setFold}
-          label={t('折叠疑似转发', 'Group possible forwards') + ' · ' + forwards.size} />}
+        {canFold && <ToggleSwitch checked={fold} disabled={loading} onChange={value => {
+          setFold(value);
+          setQuery({ ...query, page: 1 });
+        }} label={t('折叠疑似转发', 'Group possible forwards') + (forwards ? ' · ' + forwards : '')} />}
       </div>
-      {forwards.size > 0 && fold && <small>{t(
-        '本页同秒、同接口和状态的一对成功记录可能来自同一次转发。展开来源可查看 CPA 地址，分页和总数仍按原始记录计算。',
-        'Matching successful requests in the same second on this page may be related. Expand the source for CPA details. Page sizes and totals count original records.'
+      {canFold && fold && <small>{t(
+        '同秒、同接口和状态的两条成功记录可能来自同一次转发。展开来源可查看 CPA 地址，分页和总数按折叠后的行数计算。',
+        'Matching successful requests in the same second may be related. Expand the source for the CPA address. Page sizes and totals count grouped rows.'
       )}</small>}
       {tab === 'events' && <small>{t(
         '显示认证失败、访问被拒、敏感路径探测和高风险操作。普通管理读写及其他管理请求错误请查看「管理审计」。',
@@ -489,8 +490,7 @@ export function SecurityCenterPage() {
           ...(tab === 'audit' ? [t('操作', 'Operation')] : []), t('事件', 'Event'),
           t('请求 / 原因', 'Request / reason'), t('状态码', 'Status')].map(v => <th key={v}>{v}</th>)}</tr></thead>
         <tbody>{data.Events?.map(e => {
-          if (fold && e.PossiblePanelID) return null;
-          const upstream = fold && forwards.get(e.ID);
+          const upstream = e.PossibleForward;
           return <tr key={e.ID}>
             <td>{new Date(e.At * 1000).toLocaleString()}</td>
             <td>{upstream ? <details className={s.forward}>

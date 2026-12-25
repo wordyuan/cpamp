@@ -19,7 +19,7 @@ type Config struct {
 	Sources            []Source
 	Rules              []Rule
 	DisabledOperations []string
-	ForwardedLogSource string
+	ForwardedLogSource string `json:",omitempty"` // 兼容旧配置，加载和保存时清空。
 	PanelProxy         PanelProxy
 }
 
@@ -128,7 +128,7 @@ func (src Source) validate() error {
 	return nil
 }
 
-// 独立采集只能指定已启用的 CPA 来源，空值保留面板完整采集。
+// 校验采集来源和防护规则。来源名称必须唯一，启用的文件来源不能共用路径。
 func (c Config) validate() error {
 	if err := c.PanelProxy.validate(); err != nil {
 		return err
@@ -149,7 +149,6 @@ func (c Config) validate() error {
 	}
 	names := map[string]bool{}
 	paths := map[string]bool{}
-	forwarded := c.ForwardedLogSource == ""
 	for _, src := range c.Sources {
 		if err := src.validate(); err != nil {
 			return err
@@ -159,9 +158,6 @@ func (c Config) validate() error {
 		}
 		names[src.Name], names["/"+src.Kind] = true, true
 		if src.Enabled {
-			if src.Kind != "panel" && src.Name == c.ForwardedLogSource {
-				forwarded = true
-			}
 			for _, p := range src.Paths {
 				if paths[p] {
 					return errors.New("duplicate path")
@@ -169,9 +165,6 @@ func (c Config) validate() error {
 				paths[p] = true
 			}
 		}
-	}
-	if !forwarded {
-		return errors.New("invalid forwarded log source")
 	}
 	seen := map[string]bool{}
 	for _, r := range c.Rules {

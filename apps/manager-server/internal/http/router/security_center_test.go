@@ -18,7 +18,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
 
-// 用管理审计同时核对普通操作和拒绝请求，区分直接访问 CPA、上游 401 与本地 401。
+// 旧版独立采集配置不再丢弃转发记录，面板同时保留上游响应、本地拒绝和代理失败。
 func TestSecurityCenterIndependentLogs(t *testing.T) {
 	const login = "/v0/management/config"
 	const files = "/v0/management/auth-files"
@@ -107,8 +107,10 @@ func TestSecurityCenterIndependentLogs(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if d.Total != 3 || d.Events[1].Path != files || d.Events[1].Status != 502 ||
-		d.Events[2].Path != denied || d.Events[2].Status != 401 {
+	if d.Total != 5 || d.Events[1].Path != files || d.Events[1].Status != 502 ||
+		d.Events[2].Path != denied || d.Events[2].Status != 401 ||
+		d.Events[3].Path != denied || d.Events[3].Status != 401 ||
+		d.Events[4].Path != files || d.Events[4].Status != 200 {
 		t.Fatal(d.Events)
 	}
 }
