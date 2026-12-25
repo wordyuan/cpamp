@@ -7,6 +7,7 @@ import { useAuthStore, useUsageServiceStore } from '@/stores';
 import {
   buildPanelManagerServiceCandidates,
   managerConfigMatchesPanel,
+  managerFeaturesChanged,
   resolvePanelFeatureAvailability,
   usePanelFeatureAvailability,
 } from './usePanelFeatureAvailability';
@@ -357,6 +358,41 @@ describe('panel feature availability', () => {
         'http://probe-manager.local:18317',
         'probe-manager-success-key'
       );
+    } finally {
+      getInfoSpy.mockRestore();
+      getManagerConfigSpy.mockRestore();
+    }
+  });
+
+  it('only refreshes the current Manager scope when loaded features have changed', async () => {
+    const input = {
+      apiBase: 'http://probe-cpa.local:8317',
+      panelBase: 'http://probe-manager.local:18317',
+      managementKey: 'manager-settings-read-key',
+      usageServiceRevision: useUsageServiceStore.getState().revision,
+    };
+    const config = buildManagerConfig();
+    const getInfoSpy = vi.spyOn(usageServiceApi, 'getInfo').mockResolvedValue({
+      service: 'cpa-manager-plus',
+    });
+    const getManagerConfigSpy = vi
+      .spyOn(usageServiceApi, 'getManagerConfig')
+      .mockResolvedValue({ config, source: 'db' });
+
+    try {
+      await renderDetectedAvailability(input.managementKey);
+      expect(managerFeaturesChanged(input, config)).toBe(false);
+      const disabled = buildManagerConfig({ collector: { ...config.collector, enabled: false } });
+      expect(managerFeaturesChanged(input, disabled)).toBe(true);
+      expect(managerFeaturesChanged({ ...input, managementKey: 'other' }, disabled)).toBe(false);
+
+      getManagerConfigSpy.mockResolvedValue({ config: disabled, source: 'db' });
+      const next = { ...input, managementKey: 'manager-settings-disabled-key' };
+      await renderDetectedAvailability(next.managementKey);
+      expect(managerFeaturesChanged(next, disabled)).toBe(false);
+      expect(managerFeaturesChanged(next, config)).toBe(true);
+      const disconnected = buildManagerConfig({ cpaConnection: { cpaBaseUrl: '' } });
+      expect(managerFeaturesChanged(next, disconnected)).toBe(true);
     } finally {
       getInfoSpy.mockRestore();
       getManagerConfigSpy.mockRestore();

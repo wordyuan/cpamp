@@ -27,6 +27,7 @@ import { VisualConfigEditor } from '@/components/config/VisualConfigEditor';
 import type { ApiKeyMutation } from '@/components/config/ApiKeysCardEditor';
 import { DiffModal } from '@/components/config/DiffModal';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { managerFeaturesChanged } from '@/hooks/usePanelFeatureAvailability';
 import { useVisualConfig } from '@/hooks/useVisualConfig';
 import {
   useNotificationStore,
@@ -348,6 +349,7 @@ export function ConfigPage() {
   const showNotification = useNotificationStore((state) => state.showNotification);
   const showConfirmation = useNotificationStore((state) => state.showConfirmation);
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
+  const apiBase = useAuthStore((state) => state.apiBase);
   const managementKey = useAuthStore((state) => state.managementKey);
   const serverVersion = useAuthStore((state) => state.serverVersion);
   const serverCommit = useAuthStore((state) => state.serverCommit);
@@ -759,19 +761,6 @@ export function ConfigPage() {
     return canonicalKeys;
   }, [commitApiKeysText, dirty, refreshCleanSourceSnapshot, t]);
 
-  const syncEmbeddedManagerBootstrap = useCallback(
-    (serviceBase: string) => {
-      if (panelHostedByUsageService !== true) return;
-      const normalized = normalizeUsageServiceBase(serviceBase);
-      if (!normalized) return;
-      setUsageServiceConfig(
-        { enabled: true, serviceBase: normalized },
-        { panelBase: detectedPanelBase, panelHostMode: 'manager_embedded' }
-      );
-    },
-    [detectedPanelBase, panelHostedByUsageService, setUsageServiceConfig]
-  );
-
   const applyManagerConfigResponse = useCallback((response: ManagerConfigResponse) => {
     const receivedConnection = response.config.cpaConnection;
     const nextConfig: ManagerConfig = {
@@ -800,6 +789,7 @@ export function ConfigPage() {
     setManagerCPAManagementKeyVisible(false);
   }, []);
 
+  // 每次打开都读取最新配置。仅在服务绑定或可用功能变化时触发全局重新检测，避免侧栏闪动。
   const loadManagerConfig = useCallback(async () => {
     const serviceBase = resolveManagerServiceBase();
     const requestAuthKey = resolveManagerRequestAuthKey({
@@ -820,10 +810,28 @@ export function ConfigPage() {
     }
     setManagerLoading(true);
     setManagerError('');
+    const usageServiceRevision = useUsageServiceStore.getState().revision;
     try {
       const response = await usageServiceApi.getManagerConfig(serviceBase, requestAuthKey);
+      const current = useUsageServiceStore.getState();
+      // 退出登录或切换服务后，旧请求不能恢复已清除的连接。
+      if (current.revision !== usageServiceRevision) return;
       applyManagerConfigResponse(response);
-      syncEmbeddedManagerBootstrap(serviceBase);
+      if (
+        !current.enabled ||
+        current.serviceBase !== serviceBase ||
+        current.panelBase !== serviceBase ||
+        current.panelHostMode !== 'manager_embedded' ||
+        managerFeaturesChanged(
+          { apiBase, managementKey, panelBase: serviceBase, usageServiceRevision },
+          response.config
+        )
+      ) {
+        setUsageServiceConfig(
+          { enabled: true, serviceBase },
+          { panelBase: serviceBase, panelHostMode: 'manager_embedded' }
+        );
+      }
     } catch (error: unknown) {
       const code = getUsageServiceErrorCode(error);
       if (isManagerAuthErrorCode(code)) {
@@ -837,12 +845,13 @@ export function ConfigPage() {
       setManagerLoading(false);
     }
   }, [
+    apiBase,
     applyManagerConfigResponse,
     getUsageServiceDisplayError,
     managementKey,
     panelHostedByUsageService,
     resolveManagerServiceBase,
-    syncEmbeddedManagerBootstrap,
+    setUsageServiceConfig,
     t,
   ]);
 

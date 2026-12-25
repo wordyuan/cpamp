@@ -64,6 +64,19 @@ const buildUnavailableState = (
   reason,
 });
 
+// 初次探测和配置页回读共用同一套 CPA 连接、采集开关判断。
+function resolveManagerFeatures(config: ManagerConfig) {
+  const connection = config.cpaConnection;
+  const hasCPAConnection = Boolean(
+    connection?.cpaBaseUrl && (connection.managementKeyConfigured || connection.managementKey)
+  );
+  return {
+    hasCPAConnection,
+    requestMonitoringAvailable: hasCPAConnection && config.collector?.enabled !== false,
+  };
+}
+
+// 先确认面板和管理服务，再根据已认证的配置确定可用功能。
 export function resolvePanelFeatureAvailability(
   input: ResolvePanelFeatureAvailabilityInput
 ): PanelFeatureAvailability {
@@ -85,13 +98,7 @@ export function resolvePanelFeatureAvailability(
     );
   }
 
-  const hasCPAConnection = Boolean(
-    input.managerConfig.cpaConnection?.cpaBaseUrl &&
-    (input.managerConfig.cpaConnection?.managementKeyConfigured ||
-      input.managerConfig.cpaConnection?.managementKey)
-  );
-  const collectorEnabled = input.managerConfig.collector?.enabled !== false;
-  const requestMonitoringAvailable = hasCPAConnection && collectorEnabled;
+  const { hasCPAConnection, requestMonitoringAvailable } = resolveManagerFeatures(input.managerConfig);
 
   return {
     checking: input.checking === true,
@@ -201,6 +208,22 @@ const buildAvailabilityRequestKey = ({
     managementKey,
     String(usageServiceRevision),
   ].join('\u001f');
+
+// 只比较当前连接已完成的探测结果。尚无结果时由进行中的探测负责更新菜单。
+export function managerFeaturesChanged(
+  input: PanelFeatureAvailabilityRequestInput,
+  config: ManagerConfig
+): boolean {
+  if (!cachedAvailability || cachedAvailabilityKey !== buildAvailabilityRequestKey(input)) {
+    return false;
+  }
+  const { hasCPAConnection, requestMonitoringAvailable } = resolveManagerFeatures(config);
+  return (
+    !cachedAvailability.managerServiceAvailable ||
+    cachedAvailability.serverCodexInspectionAvailable !== hasCPAConnection ||
+    cachedAvailability.requestMonitoringAvailable !== requestMonitoringAvailable
+  );
+}
 
 const isConfirmedExternalPanelProbeFailure = (error: unknown): boolean =>
   error !== null && typeof error === 'object' && (error as { status?: unknown }).status === 404;

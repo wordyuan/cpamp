@@ -28,6 +28,13 @@ const mocks = vi.hoisted(() => ({
   clearCache: vi.fn(),
   fetchGlobalConfig: vi.fn(),
   setUsageServiceConfig: vi.fn(),
+  usageService: {
+    enabled: true,
+    serviceBase: 'http://panel.local',
+    panelBase: 'http://panel.local',
+    panelHostMode: 'manager_embedded',
+    revision: 1,
+  },
   getManagerConfig: vi.fn(),
   saveManagerConfig: vi.fn(),
   reloadPage: vi.fn(),
@@ -202,6 +209,7 @@ vi.mock('@/stores', () => ({
   useAuthStore: (
     selector: (state: {
       connectionStatus: string;
+      apiBase: string;
       managementKey: string;
       serverVersion: string;
       serverCommit: string;
@@ -209,6 +217,7 @@ vi.mock('@/stores', () => ({
   ) =>
     selector({
       connectionStatus: 'connected',
+      apiBase: 'http://panel.local',
       managementKey: 'management-key',
       serverVersion: 'v8.0.11',
       serverCommit: 'e2bff01',
@@ -231,9 +240,11 @@ vi.mock('@/stores', () => ({
       fetchConfig: mocks.fetchGlobalConfig,
     }),
   },
-  useUsageServiceStore: (
-    selector: (state: { setUsageServiceConfig: typeof mocks.setUsageServiceConfig }) => unknown
-  ) => selector({ setUsageServiceConfig: mocks.setUsageServiceConfig }),
+  useUsageServiceStore: Object.assign(
+    (selector: (state: { setUsageServiceConfig: typeof mocks.setUsageServiceConfig }) => unknown) =>
+      selector({ setUsageServiceConfig: mocks.setUsageServiceConfig }),
+    { getState: () => mocks.usageService }
+  ),
 }));
 
 vi.mock('@/hooks/useVisualConfig', async (importOriginal) => {
@@ -979,6 +990,54 @@ describe('ConfigPage API-key replace preflight', () => {
 });
 
 describe('ConfigPage Manager/API-key operation lock', () => {
+  it('reloads Manager settings without invalidating the same service on each tab switch', async () => {
+    configureManagerMode();
+    await mountPage();
+    await clickTab('manager');
+    await clickTab('visual');
+    await clickTab('manager');
+
+    expect(mocks.getManagerConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.setUsageServiceConfig).not.toHaveBeenCalled();
+  });
+
+  it('does not restore a cleared service binding when an earlier Manager read finishes', async () => {
+    configureManagerMode();
+    const pending = createDeferred<ManagerConfigResponse>();
+    mocks.getManagerConfig.mockReturnValueOnce(pending.promise);
+    await mountPage();
+    await clickTab('manager');
+    expect(mocks.getManagerConfig).toHaveBeenCalledTimes(1);
+
+    const original = mocks.usageService;
+    try {
+      mocks.usageService = { ...original, enabled: false, revision: original.revision + 1 };
+      await act(async () => {
+        pending.resolve(MANAGER_CONFIG_RESPONSE);
+        await pending.promise;
+      });
+      expect(mocks.setUsageServiceConfig).not.toHaveBeenCalled();
+    } finally {
+      mocks.usageService = original;
+    }
+  });
+
+  it('restores a missing embedded service binding when Manager settings load', async () => {
+    configureManagerMode();
+    mocks.usageService.enabled = false;
+    try {
+      await mountPage();
+      await clickTab('manager');
+
+      expect(mocks.setUsageServiceConfig).toHaveBeenCalledExactlyOnceWith(
+        { enabled: true, serviceBase: 'http://panel.local' },
+        { panelBase: 'http://panel.local', panelHostMode: 'manager_embedded' }
+      );
+    } finally {
+      mocks.usageService.enabled = true;
+    }
+  });
+
   it('blocks switching CPA bases while Visual config has unsaved changes', async () => {
     configureManagerMode();
     mocks.visualState.dirty = true;
@@ -1079,6 +1138,7 @@ describe('ConfigPage Manager/API-key operation lock', () => {
     await confirmPending();
 
     expect(mocks.saveManagerConfig).toHaveBeenCalledTimes(1);
+    expect(mocks.setUsageServiceConfig).toHaveBeenCalledTimes(1);
     expect(mocks.reloadPage).not.toHaveBeenCalled();
   });
 
