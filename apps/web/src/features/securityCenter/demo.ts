@@ -11,7 +11,7 @@ export function demoBans({ page, pageSize }: Paging): Bans {
   return { Page, Total: banned.length, Bans: banned.slice((Page - 1) * pageSize, Page * pageSize), Cloudflare: 'off' };
 }
 
-// 概览只返回本页命中地址和全局计数。
+// 列表仅查询当前页地址，使用演示名单模拟封禁状态。
 export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
@@ -43,7 +43,7 @@ function demoEvents(now: number): SecurityEvent[] {
       IP: i % 3 === 0 ? '192.0.2.15' : (i % 3 === 1 ? '198.51.100.' : '203.0.113.') + (i % 36 + 1),
       Region: ['中国 · 广东省 · 深圳市', '日本 · 大阪府 · 大阪市', '美国 · 加利福尼亚州 · 旧金山'][i % 3],
       ISP: i % 3 === 0 ? '中国电信' : '',
-      Method, Operation,
+      Method, Operation, Eligible: true,
       Target: Operation?.startsWith('files_') && Operation !== 'files_list' ? 'demo-' + i + '.json' : undefined,
       Audit: Operation ? {
         Duration: (i % 80 + 1) + 'ms',
@@ -60,7 +60,7 @@ function demoEvents(now: number): SecurityEvent[] {
   });
   events.unshift({
     ID: events.length + 1, At: now, Source: 'System', Peer: '192.0.2.10', Kind: 'settings',
-    IP: '', Region: '', ISP: '', Method: 'PUT', Path: 'observe', Status: 200, Risk: false,
+    IP: '', Eligible: false, Region: '', ISP: '', Method: 'PUT', Path: 'observe', Status: 200, Risk: false,
   });
   return events;
 }
@@ -100,7 +100,7 @@ export function demoBoard(q: Query): Board {
     }
     return [...result.values()].sort((a, b) => b.N - a.N);
   }
-  const IPs = group(e => e.IP);
+  const IPs = group(e => e.IP).map(item => ({ ...item, Eligible: true }));
   const regions = new Map<string, number>();
   for (const v of IPs.slice(0, 50)) regions.set(v.Region, (regions.get(v.Region) ?? 0) + v.N);
   const Regions = Array.from(regions, ([Label, N]) => ({ Label, N })).sort((a, b) => b.N - a.N);

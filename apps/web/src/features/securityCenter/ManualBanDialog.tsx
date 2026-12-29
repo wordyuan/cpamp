@@ -16,14 +16,16 @@ interface Props {
   api: Pick<ReturnType<typeof securityApi>, 'previewBans' | 'ban'>;
   t: Translate;
   demo: boolean;
+  initialIP?: string;
+  initialReason?: string;
   onClose: () => void;
   onAuditWarning: () => void;
 }
 
-// 先由后端规范化和校验，再由管理员确认实际要执行的地址和原因。
-export function ManualBanDialog({ api, t, demo, onClose, onAuditWarning }: Props) {
-  const [raw, setRaw] = useState('');
-  const [reason, setReason] = useState('');
+// 列表快捷入口只预填可编辑的地址和原因，仍由后端检查并由管理员确认。
+export function ManualBanDialog({ api, t, demo, initialIP = '', initialReason = '', onClose, onAuditWarning }: Props) {
+  const [raw, setRaw] = useState(initialIP);
+  const [reason, setReason] = useState(initialReason);
   const [jail, setJail] = useState('manual');
   const [rows, setRows] = useState<Row[]>([]);
   const [stage, setStage] = useState<'edit' | 'review' | 'running' | 'done'>('edit');

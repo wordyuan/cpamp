@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/icons';
 import { isDemoMode } from '@/features/demo/demoMode';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
+import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useAuthStore } from '@/stores';
 import { demoBans, demoBoard, demoLookup } from './demo';
@@ -26,6 +27,11 @@ import s from './SecurityCenter.module.scss';
 type Access = { api: ReturnType<typeof securityApi>; locked: boolean; snapshot?: SettingsSnapshot };
 
 const initialPage = { page: 1, pageSize: 10 };
+
+// 封禁历史中的 IP 是管理操作的对象，不能当作发起请求的客户端。
+function canTargetEvent(event: SecurityEvent) {
+  return !!event.IP && (listKinds.events.includes(event.Kind) || event.Kind === 'request_error');
+}
 
 // 所有主列表共用页大小选项，按后端实际返回的页码处理删除或过期后的末页。
 function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
@@ -83,11 +89,14 @@ export function SecurityCenterPage() {
   const [data, setData] = useState<Dashboard>();
   // 详情绑定当前连接与点击时的记录，自动刷新时不替换正在核对的两端数据。
   const [audit, setAudit] = useState<{ api: typeof api; event: SecurityEvent }>();
-  const [summary, setSummary] = useState<BanSummary>();
+  const [lookup, setLookup] = useState<BanSummary & { api: typeof api }>();
+  const summary = lookup?.api === api ? lookup : undefined;
   const [banPage, setBanPage] = useState<Paging>(initialPage);
   const [banLoading, setBanLoading] = useState(false);
   const [bans, setBans] = useState<Bans>();
-  const [auto, setAuto] = useState(false);
+  // 按浏览器记住开关，只有明确保存的布尔值 true 才恢复定时刷新。
+  const [savedAuto, setAuto] = useLocalStorage('securityCenter.autoRefresh', false);
+  const auto = savedAuto === true;
   const [fold, setFold] = useState(true);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -97,12 +106,12 @@ export function SecurityCenterPage() {
   const [auditWarning, setAuditWarning] = useState(false);
   const [ip, setIp] = useState('');
   // 切换管理连接时卸载旧弹窗，取消尚未完成的批次，避免把已确认的地址发往其他实例。
-  const [banApi, setBanApi] = useState<typeof api | null>(null);
+  const [banDraft, setBanDraft] = useState<{ api: typeof api; ip?: string; reason?: string }>();
   const [cleared, setCleared] = useState(0);
   const cleaning = cleanupApi === api;
   const activeBans = query.tab === 'active';
   const canFold = query.tab === 'audit' && !query.source && !query.ip;
-  const adding = banApi === api && activeBans;
+  const adding = banDraft?.api === api;
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(r => r + 1);
   useHeaderRefresh(refresh, !settings);
@@ -119,24 +128,27 @@ export function SecurityCenterPage() {
         if (signal.aborted) return;
         setData(board);
         setFailed(false);
-        if (query.tab === 'overview') {
-          setSummary(undefined);
+        // 批量查询当前页主行地址。折叠的上游 IP 和代理对端不作为快捷封禁目标。
+        if (query.tab === 'overview' || query.tab === 'events' || query.tab === 'audit') {
+          setLookup(undefined);
           setBridgeError(false);
-          if (board.Bridge && board.Config.Mode !== 'off') {
-            const ips = (board.IPs ?? []).map(item => item.Label);
-            try {
-              const result = demo ? demoLookup(ips) : await api.lookup(ips, signal);
-              if (!signal.aborted) setSummary(result);
-            } catch {
-              if (!signal.aborted) setBridgeError(true);
-            }
+          if (!board.Bridge || board.Config.Mode === 'off') return;
+          const ips = query.tab === 'overview'
+            ? (board.IPs ?? []).map(item => item.Label)
+            : [...new Set((board.Events ?? []).filter(canTargetEvent).map(e => e.IP))];
+          if (!ips.length && query.tab !== 'overview') return;
+          try {
+            const result = demo ? demoLookup(ips) : await api.lookup(ips, signal);
+            if (!signal.aborted) setLookup({ ...result, api });
+          } catch {
+            if (!signal.aborted) setBridgeError(true);
           }
         }
       } catch {
         if (!signal.aborted) {
           setFailed(true);
           setData(undefined);
-          setSummary(undefined);
+          setLookup(undefined);
         }
       } finally {
         if (!signal.aborted) {
@@ -208,11 +220,11 @@ export function SecurityCenterPage() {
     const f = { ...empty, ip: address };
     setAudit(undefined);
     setFilters(f);
-    setBanApi(null);
+    setBanDraft(undefined);
     setQuery({ ...f, tab: next === 'bans' ? 'active' : next, days: query.days, page: 1, pageSize: query.pageSize });
     setBanPage(initialPage);
     setBans(undefined);
-    setSummary(undefined);
+    setLookup(undefined);
     setBridgeError(false);
     setActionError(false);
     setData(undefined);
@@ -253,7 +265,7 @@ export function SecurityCenterPage() {
     if (cleared > 0) {
       setCleared(0);
       setData(undefined);
-      setSummary(undefined);
+      setLookup(undefined);
       if (tab !== 'bans') setQuery({ ...query, page: 1 });
     }
   }
@@ -266,6 +278,18 @@ export function SecurityCenterPage() {
     }
     const locked = !!data?.SettingsPasswordRequired && !api.hasSession();
     setAccess({ api, locked });
+  }
+
+  // 名单未知时不提供快捷提交入口。弹窗预览和最终提交仍按实时规则检查。
+  function banAction(address: string, eligible: boolean, reason: string) {
+    if (!eligible) return <small>{t('受保护', 'Protected')}</small>;
+    if (mode === 'off') return <small>{t('已停用', 'Disabled')}</small>;
+    if (!data?.Bridge) return <small>{t('未配置桥接', 'No bridge')}</small>;
+    if (!summary) return <small>{bridgeError ? t('状态未知', 'Unknown') : t('查询中', 'Checking')}</small>;
+    return <Button size="xs" variant="secondary" className={s.banAction} disabled={loading || adding || busy}
+      aria-label={t('封禁 ', 'Ban ') + address} onClick={() => setBanDraft({ api, ip: address, reason })}>
+      <IconBan size={13} />{t('封禁', 'Ban')}
+    </Button>;
   }
 
   const failures = Object.entries(data?.Health ?? {}).filter(([, h]) => h.Error);
@@ -439,7 +463,13 @@ export function SecurityCenterPage() {
         setCleanupApi(null);
       }}
     />}
-    {!settings && data && tab === 'overview' && <Overview key={query.days} data={data} pager={pager} bans={summary} t={t} inspect={address => changeTab('events', address)} />}
+    {adding && <ManualBanDialog
+      t={t} api={api} demo={demo} initialIP={banDraft.ip} initialReason={banDraft.reason}
+      onAuditWarning={() => setAuditWarning(true)}
+      onClose={() => setBanDraft(undefined)}
+    />}
+    {!settings && data && tab === 'overview' && <Overview key={query.days} data={data} pager={pager} bans={summary} t={t}
+      inspect={address => changeTab('events', address)} banAction={banAction} />}
     {!settings && failed && !demo && <section className={s.panel}>
       <h3>{t('紧急解禁', 'Emergency unban')}</h3>
       <div className={s.banBar}>
@@ -453,7 +483,7 @@ export function SecurityCenterPage() {
         <h3>{t('当前封禁 · 专属 Jail', 'Active bans · dedicated jails')}</h3>
         <div className={s.row}>
           {bans && <small>{t('Cloudflare 名单同步', 'Cloudflare list sync')} · {bans.Cloudflare}</small>}
-          <Button size="sm" disabled={!bans || (!demo && (!live || mode === 'off'))} onClick={() => setBanApi(api)}>
+          <Button size="sm" disabled={!bans || (!demo && (!live || mode === 'off'))} onClick={() => setBanDraft({ api })}>
             <IconPlus size={16} />{t('添加封禁', 'Add ban')}
           </Button>
         </div>
@@ -466,13 +496,6 @@ export function SecurityCenterPage() {
         <Button variant="secondary" size="sm" disabled={demo || busy || !data.Bridge || !ip.trim()}
           onClick={() => void unban(ip.trim())}><IconShieldCheck size={15} />{t('按 IP 解禁', 'Unban IP')}</Button>
       </div>
-      {adding && bans && <ManualBanDialog
-        t={t}
-        api={api}
-        demo={demo}
-        onAuditWarning={() => setAuditWarning(true)}
-        onClose={() => setBanApi(null)}
-      />}
       {bans?.ReasonsUnavailable && <div role="alert">{t('暂时无法读取封禁原因，当前名单仍可用。', 'Reasons unavailable. The live ban list is still available.')}</div>}
       {actionError && <div role="alert">{t('操作未确认，请检查保护名单、桥接和实时封禁状态。', 'Unconfirmed. Check the allowlist, bridge and current bans.')}</div>}
       {data.Bridge && bans && <div className={s.scroll}><table>
@@ -505,9 +528,10 @@ export function SecurityCenterPage() {
       {tab === 'audit' && <small>{t('读取配置或凭证可能来自自动刷新或编辑操作。状态码仅反映接口响应，共享密钥无法区分个人。', 'Refreshes and editors may read configuration or credential files. HTTP status reflects the response. Shared keys cannot identify individuals.')}</small>}
       <div className={s.scroll}><table>
         <thead><tr>{[t('时间', 'Time'), t('来源', 'Source'), 'IP', t('归属地', 'Region'),
-          ...(tab === 'audit' ? [t('操作', 'Operation')] : []), t('事件', 'Event'),
+          ...(tab === 'audit' ? [t('操作类型', 'Operation')] : []), t('事件', 'Event'),
           t('请求 / 原因', 'Request / reason'), t('状态码', 'Status'),
-          ...(tab === 'audit' ? [t('耗时', 'Duration'), t('详情', 'Details')] : [])].map(v => <th key={v}>{v}</th>)}</tr></thead>
+          ...(tab === 'audit' ? [t('耗时', 'Duration')] : []),
+          ...(tab !== 'bans' ? [t('操作', 'Actions')] : [])].map(v => <th key={v}>{v}</th>)}</tr></thead>
         <tbody>{data.Events?.map(e => {
           const upstream = e.PossibleForward;
           const target = e.Target === '*' ? t('全部凭证', 'All credentials') : e.Target;
@@ -531,12 +555,14 @@ export function SecurityCenterPage() {
               ? <>{e.Path === 'both' ? t('安全事件和管理审计', 'Events and audit') : e.Path === 'events' ? tabs.events : tabs.audit} · {e.Reason} {t('条', 'records')}</>
               : <>{e.Method} {e.Path}{e.Reason && <div className={s.reason}>{e.Reason}</div>}</>}</td>
             <td>{e.Status || '—'}</td>
-            {tab === 'audit' && <>
-              <td>{e.Audit?.Duration ?? '—'}</td>
-              <td>{e.Audit || e.Target || upstream
-                ? <Button size="xs" variant="secondary" onClick={() => setAudit({ api, event: e })}>{t('详情', 'Details')}</Button>
-                : '—'}</td>
-            </>}
+            {tab === 'audit' && <td>{e.Audit?.Duration ?? '—'}</td>}
+            {tab !== 'bans' && <td><div className={s.rowActions}>
+              {tab === 'audit' && (e.Audit || e.Target || upstream) &&
+                <Button size="xs" variant="secondary" onClick={() => setAudit({ api, event: e })}>{t('详情', 'Details')}</Button>}
+              {canTargetEvent(e) && (summary?.Matches.includes(e.IP)
+                ? <span className={s.badge}>{t('已封禁', 'Banned')}</span>
+                : banAction(e.IP, e.Eligible, [names[e.Kind], e.Method, e.Path].join(' ')))}
+            </div></td>}
           </tr>;
         })}</tbody>
       </table></div>

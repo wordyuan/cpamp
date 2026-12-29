@@ -32,7 +32,44 @@ vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' } }) }));
 vi.mock('@/features/demo/demoMode', () => ({ isDemoMode: vi.fn(() => true) }));
 
+// 每个用例使用独立的本地存储，允许在同一用例内卸载后重新进入页面。
+function pageWindow() {
+  const storage = new Map<string, string>();
+  return {
+    clearTimeout,
+    localStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    },
+  };
+}
+
 describe('SecurityCenter', () => {
+  it('remembers both auto-refresh choices and restores the 15-second timer only when enabled', async () => {
+    const schedule = vi.fn(() => 1);
+    vi.stubGlobal('window', { ...pageWindow(), setTimeout: schedule, clearTimeout: vi.fn() });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    const toggle = () => view.root.findAllByType(ToggleSwitch).find(v => v.props.label === '自动刷新 · 15 秒')!;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      expect(toggle().props.checked).toBe(false);
+      expect(schedule).not.toHaveBeenCalled();
+      for (const enabled of [true, false]) {
+        await act(async () => toggle().props.onChange(enabled));
+        await act(async () => view.unmount());
+        schedule.mockClear();
+        await act(async () => { view = create(<SecurityCenterPage />); });
+        expect(toggle().props.checked).toBe(enabled);
+        expect(schedule).toHaveBeenCalledTimes(enabled ? 1 : 0);
+        if (enabled) expect(schedule).toHaveBeenCalledWith(expect.any(Function), 15000);
+      }
+    } finally {
+      await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('filters before paging and separates security events from ban history', () => {
     const q = { ...empty, tab: 'events' as const, days: 30, page: 1, pageSize: 10 };
     const page = demoBoard(q);
@@ -61,7 +98,7 @@ describe('SecurityCenter', () => {
     const q = { ...empty, tab: 'events' as const, days: 1, page: 1, pageSize: 10 };
     const board = demoBoard(q);
     board.Bridge = false;
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(isDemoMode).mockReturnValue(false);
     const get = vi.mocked(axios.get).mockResolvedValue({ data: board });
@@ -129,7 +166,7 @@ describe('SecurityCenter', () => {
       setItem: (k: string, value: string) => storage.set(k, value),
       removeItem: (k: string) => storage.delete(k),
     };
-    vi.stubGlobal('window', { clearTimeout, sessionStorage, location: { origin: '/demo' } });
+    vi.stubGlobal('window', { ...pageWindow(), sessionStorage, location: { origin: '/demo' } });
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(isDemoMode).mockReturnValue(false);
     const get = vi.mocked(axios.get).mockImplementation(async url => ({
@@ -226,7 +263,7 @@ describe('SecurityCenter', () => {
   it('allows switching off only from settings even when the overview fails', async () => {
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
     board.Bridge = false;
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(isDemoMode).mockReturnValue(false);
     const get = vi.mocked(axios.get).mockRejectedValueOnce(new Error()).mockResolvedValue({ data: board });
@@ -326,7 +363,7 @@ describe('SecurityCenter', () => {
       .mockResolvedValueOnce({ data: { ...board, Total: 11, Events: board.Events } })
       .mockResolvedValueOnce({ data: { ...board, Total: 11, Page: 2, Events: [{ ...panel, PossibleForward: upstream }] } })
       .mockResolvedValueOnce({ data: { ...board, Total: 12, Events: [upstream, panel, ...board.Events!.slice(2)] } });
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -395,7 +432,7 @@ describe('SecurityCenter', () => {
   });
 
   it('filters admin audit by the stored operation and shows its HTTP outcome', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -486,7 +523,7 @@ describe('SecurityCenter', () => {
   });
 
   it('keeps the full city and ISP when opening security events from a ranked IP', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -509,7 +546,7 @@ describe('SecurityCenter', () => {
   });
 
   it('pages suspicious IPs and keeps active bans independent from their history', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -518,9 +555,9 @@ describe('SecurityCenter', () => {
       const next = (table: number) => view.root.findAllByType('button').filter(b =>
         b.findAllByType('span').some(v => v.children.includes('下一页')))[table];
       expect(rows(0)).toHaveLength(10);
-      const first = rows(0)[0].findByType('button').children;
+      const first = rows(0)[0].findAllByType('td')[0].findByType('button').children;
       await act(async () => next(0).props.onClick());
-      expect(rows(0)[0].findByType('button').children).not.toEqual(first);
+      expect(rows(0)[0].findAllByType('td')[0].findByType('button').children).not.toEqual(first);
       await act(async () => view.root.findByProps({ role: 'tab', id: 'security-tab-bans' }).props.onClick());
       const switchTo = (id: string) => view.root.findByProps({ role: 'tab', id }).props.onClick();
       expect(view.root.findAllByType('tbody')).toHaveLength(1);
@@ -556,7 +593,7 @@ describe('SecurityCenter', () => {
   });
 
   it('loads history only on demand and cancels pending list requests when switching', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(isDemoMode).mockReturnValue(false);
     const board = demoBoard({ ...empty, tab: 'overview', days: 1, page: 1, pageSize: 10 });
@@ -662,7 +699,7 @@ describe('SecurityCenter', () => {
     const audit = demoBoard({ ...q, tab: 'audit' }).Total - demoBoard({ ...q, tab: 'bans' }).Total;
     const onlyEvents = ['scan', 'model', 'model_list'].reduce((count, kind) =>
       count + demoBoard({ ...q, tab: 'events', kind }).Total, 0);
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     vi.mocked(axios.post).mockClear();
     let view!: ReactTestRenderer;
@@ -700,7 +737,7 @@ describe('SecurityCenter', () => {
   });
 
   it('switches time windows and applies or resets the event filters as a group', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -729,6 +766,68 @@ describe('SecurityCenter', () => {
       expect(tableRows()).toHaveLength(10);
     } finally {
       await act(async () => view?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('bans the selected client only after preview, then refreshes all matching rows in place', async () => {
+    const board = demoBoard({ ...empty, tab: 'events', days: 1, page: 1, pageSize: 10 });
+    const ip = '8.8.8.8';
+    const event = { ...board.Events![0], IP: ip, ID: 1, Kind: 'auth', Path: '/v8/management/config', Method: 'GET' };
+    const protectedRow = { ...event, ID: 3, IP: '172.22.0.1', Eligible: false };
+    const events = { ...board, Events: [event, { ...event, ID: 2 }, protectedRow] };
+    const folded = { ...event, Source: 'CPAMP', Peer: '172.24.0.1', PossibleForward: protectedRow };
+    const audit = { ...board, Events: [folded, { ...event, ID: 4, Kind: 'ban', IP: '9.9.9.9' }] };
+    const get = vi.mocked(axios.get).mockResolvedValueOnce({ data: { ...board, Bridge: false } })
+      .mockResolvedValueOnce({ data: events }).mockResolvedValueOnce({ data: events })
+      .mockResolvedValue({ data: audit });
+    const available = { data: { Unique: 0, Matches: [] } };
+    const post = vi.mocked(axios.post).mockResolvedValueOnce(available)
+      .mockResolvedValueOnce({ data: [{ IP: ip, Status: 'ready' }] })
+      .mockResolvedValueOnce({ data: { OK: true } })
+      .mockResolvedValueOnce({ data: { Unique: 1, Matches: [ip] } })
+      .mockResolvedValueOnce(available).mockRejectedValueOnce(new Error('unavailable'));
+    vi.mocked(isDemoMode).mockReturnValue(false);
+    vi.stubGlobal('window', pageWindow());
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let view!: ReactTestRenderer;
+    try {
+      await act(async () => { view = create(<SecurityCenterPage />); });
+      const tab = (id: string) => view.root.findByProps({ role: 'tab', id: 'security-tab-' + id }).props.onClick();
+      const quick = () => view.root.findAllByType('button').filter(b => b.props['aria-label'] === '封禁 ' + ip);
+      const button = (label: string) => view.root.findAllByType('button').find(b =>
+        b.findAllByType('span').some(v => v.children.includes(label)))!;
+      await act(async () => tab('events'));
+      expect(post.mock.calls[0][1]).toEqual({ Action: 'lookup', IPs: [ip, protectedRow.IP] });
+      expect(quick()).toHaveLength(2);
+      expect(JSON.stringify(view.toJSON())).toContain('受保护');
+      await act(async () => quick()[1].props.onClick());
+      const dialog = view.root.findByType(ManualBanDialog);
+      expect(dialog.findByType('textarea').props.value).toBe(ip);
+      const reason = '管理认证失败 GET /v8/management/config';
+      expect(dialog.findByType('input').props.value).toBe(reason);
+      expect(post).toHaveBeenCalledTimes(1);
+      await act(async () => button('检查 IP').props.onClick());
+      expect(post.mock.calls[1][1]).toEqual({ IPs: [ip], Jail: 'manual' });
+      expect(post).toHaveBeenCalledTimes(2);
+      await act(async () => button('确认封禁').props.onClick());
+      expect(post.mock.calls[2][1]).toEqual({ Action: 'ban', IP: ip, Jail: 'manual', Reason: reason });
+      await act(async () => button('完成').props.onClick());
+      expect(get.mock.lastCall?.[1]?.params).toMatchObject({ tab: 'events', page: 1 });
+      expect(quick()).toHaveLength(0);
+      expect(JSON.stringify(view.toJSON()).match(/已封禁/g)).toHaveLength(2);
+      await act(async () => tab('audit'));
+      expect(post.mock.lastCall?.[1]).toEqual({ Action: 'lookup', IPs: [ip] });
+      await act(async () => quick()[0].props.onClick());
+      expect(view.root.findByType('textarea').props.value).toBe(ip);
+      await act(async () => button('取消').props.onClick());
+      expect(quick()).toHaveLength(0);
+      expect(JSON.stringify(view.toJSON())).toContain('状态未知');
+    } finally {
+      await act(async () => view?.unmount());
+      get.mockReset();
+      post.mockReset();
+      vi.mocked(isDemoMode).mockReturnValue(true);
       vi.unstubAllGlobals();
     }
   });
@@ -779,7 +878,7 @@ describe('SecurityCenter', () => {
   });
 
   it('keeps demo ban and settings controls read-only without contacting a live service', async () => {
-    vi.stubGlobal('window', { clearTimeout });
+    vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
     try {
@@ -787,6 +886,14 @@ describe('SecurityCenter', () => {
       const button = (label: string) => view.root.findAllByType('button').find(b =>
         b.findAllByType('span').some(v => v.children.includes(label))
       )!;
+      const ranking = view.root.findByType('tbody').findAllByType('tr')[0].findAllByType('td');
+      expect(ranking[5].children).toContain('已封禁');
+      expect(ranking[6].findAllByType('button')).toHaveLength(0);
+      const quick = view.root.findAllByType('button').find(b => b.props['aria-label']?.startsWith('封禁 '))!;
+      await act(async () => quick.props.onClick());
+      expect(view.root.findByType('textarea').props.value).toBe(quick.props['aria-label'].slice(3));
+      expect(button('检查 IP').props.disabled).toBe(true);
+      await act(async () => button('取消').props.onClick());
       await act(async () => button('IP 封禁管理').props.onClick());
       expect(button('解禁').props.disabled).toBe(true);
       await act(async () => button('添加封禁').props.onClick());

@@ -278,6 +278,37 @@ func TestSecurityCenterOldBanRecords(t *testing.T) {
 	}
 }
 
+// 概览复用排名缓存时仍按最新保护名单判断，不能改写前一个请求持有的行。
+func TestOverviewBanEligibility(t *testing.T) {
+	s, err := Open(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	cfg := defaults()
+	cfg.Mode = "observe"
+	if err := s.Save(ctx, cfg, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(insertEvent, time.Now().Unix(), "CPA", "auth", "8.8.8.8", "GET", "/test", 401, false, 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"tab": {"overview"}}
+	first, err := s.Board(ctx, q)
+	if err != nil || len(first.IPs) != 1 || !first.IPs[0].Eligible {
+		t.Fatal(first.IPs, err)
+	}
+	cfg.Allow = []string{"8.8.8.0/24"}
+	if err := s.Save(ctx, cfg, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.Board(ctx, q)
+	if err != nil || len(next.IPs) != 1 || next.IPs[0].Eligible || !first.IPs[0].Eligible {
+		t.Fatal(first.IPs, next.IPs, err)
+	}
+}
+
 func TestSecurityCenterDashboardPaging(t *testing.T) {
 	s, err := Open(t.TempDir(), nil, nil)
 	if err != nil {

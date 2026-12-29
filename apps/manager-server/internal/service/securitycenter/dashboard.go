@@ -16,6 +16,7 @@ import (
 type Item struct {
 	Label, Region, ISP string
 	N, Last, High      int64
+	Eligible           bool `json:",omitempty"`
 	cityRegion         string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
 }
 
@@ -98,12 +99,14 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 	if err != nil {
 		return Dashboard{}, err
 	}
+	d.SettingsSnapshot = s.Settings()
 	if q.Get("tab") == "overview" {
 		page, size := pagination(q, d.Hosts)
 		d.Page = page
 		offset := (page - 1) * size
 		if offset+size <= len(d.IPs) || int64(len(d.IPs)) >= d.Hosts {
-			d.IPs = d.IPs[min(offset, len(d.IPs)):min(offset+size, len(d.IPs))]
+			// 排名会被多个请求共享，只在当前页副本上标记最新保护名单。
+			d.IPs = slices.Clone(d.IPs[min(offset, len(d.IPs)):min(offset+size, len(d.IPs))])
 		} else {
 			where, args := d.eventFilter(q)
 			d.IPs, err = s.rankIPs(ctx, where, args, size, offset)
@@ -111,8 +114,11 @@ func (s *Service) Board(ctx context.Context, q url.Values) (Dashboard, error) {
 				return Dashboard{}, err
 			}
 		}
+		for i := range d.IPs {
+			addr, _ := netip.ParseAddr(d.IPs[i].Label)
+			d.IPs[i].Eligible = d.Config.eligible(addr)
+		}
 	}
-	d.SettingsSnapshot = s.Settings()
 	d.Dropped = s.dropped.Load()
 	d.Late = s.late.Load()
 	d.Bridge = s.socket != ""

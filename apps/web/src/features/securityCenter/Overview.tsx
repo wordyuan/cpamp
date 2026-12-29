@@ -10,6 +10,7 @@ interface Props {
   pager: ReactNode;
   t: Translate;
   inspect: (ip: string) => void;
+  banAction: (ip: string, eligible: boolean, reason: string) => ReactNode;
 }
 
 // 小卡片仅翻阅已聚合的有限排名，不重复请求概览和封禁状态。
@@ -42,8 +43,8 @@ function Rank({ title, items, t, names }: {
   </section>;
 }
 
-// 使用后端返回的窗口起点，补齐空桶，避免浏览器时区改变事件总数。
-export function Overview({ data, bans, t, inspect, pager }: Props) {
+// 按服务端窗口补齐趋势空桶。排行保留 IP 下钻入口，快捷封禁复用事件列表的状态和确认流程。
+export function Overview({ data, bans, t, inspect, pager, banAction }: Props) {
   const names = labels(t);
   const bars = Array<number>(data.Step === 3600 ? 24 : Math.round((data.Now - data.Since) / data.Step)).fill(0);
   for (const item of data.Trend ?? []) bars[Math.min(bars.length - 1, +item.Label)] += item.N;
@@ -96,7 +97,7 @@ export function Overview({ data, bans, t, inspect, pager }: Props) {
         <thead><tr>
           <th>IP</th><th>{t('归属地 / 运营商', 'Region / ISP')}</th>
           <th>{t('异常事件', 'Events')}</th><th>{t('高风险', 'High risk')}</th>
-          <th>{t('最近出现', 'Last seen')}</th><th>Fail2ban</th>
+          <th>{t('最近出现', 'Last seen')}</th><th>Fail2ban</th><th>{t('操作', 'Actions')}</th>
         </tr></thead>
         <tbody>{data.IPs?.map(v => <tr key={v.Label}>
           <td><button className={s.link} onClick={() => inspect(v.Label)}>{v.Label}</button></td>
@@ -104,6 +105,8 @@ export function Overview({ data, bans, t, inspect, pager }: Props) {
           <td>{v.N}</td><td className={v.High ? s.risk : ''}>{v.High}</td>
           <td>{new Date(v.Last * 1000).toLocaleString()}</td>
           <td>{!blocked ? '—' : blocked.has(v.Label) ? t('已封禁', 'Banned') : t('未封禁', 'Not banned')}</td>
+          <td>{blocked?.has(v.Label) ? '—' : banAction(v.Label, !!v.Eligible,
+            t('可疑 IP 排行', 'Suspicious IPs') + ' · ' + v.N + t(' 条异常事件', ' suspicious events'))}</td>
         </tr>)}</tbody>
       </table></div>
       {!data.IPs?.length && <small>{t('当前范围暂无异常事件', 'No suspicious events in this window')}</small>}

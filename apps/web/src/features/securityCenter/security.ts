@@ -34,6 +34,7 @@ export type Config = {
 
 export type Item = {
   Label: string;
+  Eligible?: boolean;
   N: number;
   Last: number;
   High: number;
@@ -43,6 +44,7 @@ export type Item = {
 
 export type SecurityEvent = {
   ID: number;
+  Eligible: boolean;
   At: number;
   Source: string;
   Peer: string;
