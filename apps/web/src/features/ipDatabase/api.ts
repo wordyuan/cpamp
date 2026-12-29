@@ -1,12 +1,16 @@
-import axios from 'axios';
+import axios, { type AxiosProgressEvent } from 'axios';
 import { normalizeUsageServiceBase } from '@/services/api/usageService';
 
 export type Family = 'ipv4' | 'ipv6';
 export type Source = 'official' | 'custom';
-export type Format = 'standard_5' | 'legacy_5' | 'extended_6' | 'mapped';
+export type Format = 'standard_5' | 'legacy_5' | 'extended_6' | 'asn_7' | 'mapped';
 export type Target = Source | 'candidate';
-export const extraFields = ['alpha2_code', 'longitude', 'latitude', 'asn'] as const;
-export const roles = ['country', 'province', 'city', 'district', 'township', 'isp', ...extraFields] as const;
+// 映射表单按展示顺序排列，实际列号由预设或已保存的映射决定。
+export const roles = [
+  'alpha2_code', 'country', 'province', 'city', 'district', 'township',
+  'isp', 'asn', 'as_org', 'currency', 'longitude', 'latitude',
+] as const;
+export const extraFields = ['alpha2_code', 'asn', 'as_org', 'currency', 'longitude', 'latitude'] as const;
 export type Mapping = Partial<Record<typeof roles[number], number>>;
 export type Draft = { source: Source; format: Format; mapping?: Mapping };
 
@@ -66,7 +70,9 @@ export function databaseApi(base: string, key: string) {
       const params = { ip, ...query, mapping: JSON.stringify(query.mapping) };
       return (await axios.get<Preview>(url + 'test', { ...options, params, signal })).data;
     },
-    change: async ({ family, revision }: DatabaseStatus, change: Change, signal: AbortSignal) => {
+    // 仅上传时监听浏览器发送进度，服务端确认仍以响应中的 updated 为准。
+    change: async ({ family, revision }: DatabaseStatus, change: Change, signal: AbortSignal,
+      onUploadProgress?: (event: AxiosProgressEvent) => void) => {
       const upload = change.action === 'upload' ? change.file : null;
       const params = change.action === 'select'
         ? { family, revision, source: change.source, format: change.format, mapping: JSON.stringify(change.mapping) }
@@ -74,6 +80,7 @@ export function databaseApi(base: string, key: string) {
       const { data } = await axios.post<{ updated: boolean }>(url + change.action, upload, {
         headers: { ...options.headers, 'Content-Type': 'application/octet-stream' },
         timeout: upload ? 310000 : 60000,
+        onUploadProgress: upload ? onUploadProgress : undefined,
         params,
         signal,
       });

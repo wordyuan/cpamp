@@ -130,7 +130,7 @@
 
 .forward {
   summary { cursor: pointer; color: var(--primary-color); }
-  small { display: block; margin-top: 4px; }
+  > small { display: block; margin-top: 4px; }
 }
 
 .auditTarget {

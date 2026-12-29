@@ -3,7 +3,7 @@ import { lookupFamily, presets } from './layout';
 
 const sample = {
   standard_5: '中国|山东省|济南市|中国联通|CN',
-  mapped: '中国|广东|深圳|宝安|电信|113.88311|22.55371|AS4134|CN',
+  mapped: '中国|广东|深圳|宝安|电信|113.88311|22.55371|AS4134|CN|CNY',
   extended_6: '中国|山东省|济南市|历下区|泉城路街道|中国联通',
 };
 
@@ -37,7 +37,7 @@ export function createDemoDatabaseApi() {
 
   const api: ReturnType<typeof databaseApi> = {
     status: async () => rows,
-    // 文件样本固定，仅调整读取列号，以便比较生效和待应用的映射结果。
+    // 按所选列号读取网络信息和货币，便于对比生效和待应用的映射。
     test: async (ip, _signal, query) => {
       const family = demoFamily(ip);
       if (query.family !== family) throw new Error('input');
@@ -66,6 +66,8 @@ export function createDemoDatabaseApi() {
         longitude: value('longitude'),
         latitude: value('latitude'),
         asn: value('asn'),
+        as_org: value('as_org'),
+        currency: value('currency'),
       };
     },
     // 模拟上传、切换和撤销替换，刷新状态时仍保留本次演示的更改。

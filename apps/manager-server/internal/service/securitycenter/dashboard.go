@@ -15,6 +15,7 @@ import (
 
 type Item struct {
 	Label, Region, ISP string
+	ASOrg              string `json:",omitempty"`
 	N, Last, High      int64
 	Eligible           bool `json:",omitempty"`
 	cityRegion         string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
@@ -199,7 +200,7 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	return where, args
 }
 
-// IP 行显示到区县，保留同一次查询的城市名供汇总。数量相同时按最近出现时间和地址排序。
+// IP 行显示区县和归属组织，地区汇总只使用同一次查询的城市名。数量相同时按最近出现时间和地址排序。
 func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, offset int) ([]Item, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ip,count(*),max(at),sum(risk) FROM events WHERE `+filter+
 		" GROUP BY ip ORDER BY 2 DESC,3 DESC,ip ASC LIMIT ? OFFSET ?", append(args, size, offset)...)
@@ -215,7 +216,7 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 		}
 		if s.regions != nil {
 			r := s.regions.Lookup(it.Label)
-			it.Region, it.ISP = r.DisplayRegion(), r.ISP
+			it.Region, it.ISP, it.ASOrg = r.DisplayRegion(), r.ISP, r.ASOrg
 			it.cityRegion = r.Region
 		}
 		items = append(items, it)
@@ -265,7 +266,7 @@ func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, so
 	return pairs, rows.Err()
 }
 
-// 分页行和本页折叠的 CPA 详情读取同一快照，仅管理审计页读取对象和详情。
+// 分页行和折叠的 CPA 详情读取同一快照，按各自 IP 查询归属组织。仅管理审计页读取对象和详情。
 func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, tab, where string, args ...any) ([]Event, error) {
 	fields := "'',''"
 	if tab == "audit" {
@@ -292,7 +293,7 @@ func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, tab, w
 		e.Eligible = cfg.eligible(ip)
 		if s.regions != nil && e.IP != "" {
 			r := s.regions.Lookup(e.IP)
-			e.Region, e.ISP = r.DisplayRegion(), r.ISP
+			e.Region, e.ISP, e.ASOrg = r.DisplayRegion(), r.ISP, r.ASOrg
 		}
 		events = append(events, e)
 	}

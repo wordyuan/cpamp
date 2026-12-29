@@ -1232,29 +1232,6 @@
   min-width: 10em;
   max-width: 18em;
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.ipLocation {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-
-.ispBadge {
-  max-width: min(100%, 12em);
-  padding: 1px 5px;
-  overflow: hidden;
-  border: 1px solid var(--usage-border);
-  border-radius: 5px;
-  background: var(--usage-muted-surface);
-  color: var(--usage-muted);
-  font-size: 11px;
-  line-height: 1.35;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .apiKeyTable {

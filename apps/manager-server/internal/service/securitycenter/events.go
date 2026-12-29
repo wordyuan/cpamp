@@ -16,6 +16,7 @@ type Event struct {
 	Status                         int
 	Risk                           bool
 	Region, ISP, Peer              string
+	ASOrg                          string      `json:",omitempty"`
 	Operation                      string      `json:",omitempty"`
 	Target                         string      `json:",omitempty"`
 	Audit                          AuditDetail `json:",omitzero"`

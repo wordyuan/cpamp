@@ -1,4 +1,5 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
+import { IpLocation } from '@/components/common/IpLocation';
 import { Drawer } from '@/components/ui/Drawer';
 import { labels, operationDetails, type SecurityEvent, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
@@ -40,7 +41,7 @@ function browserFromUA(ua: string) {
   }
 }
 
-// 疑似转发的两端分别展示已采集的信息，原始 UA 默认折叠供核对。
+// 疑似转发的两端分别展示各自的归属组织和采集信息，原始 UA 默认折叠供核对。
 export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onClose: () => void; t: Translate }) {
   const operations = operationDetails(t);
   const kinds = labels(t);
@@ -50,7 +51,7 @@ export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onCl
       {records.map(e => {
         const a = e.Audit;
         const { system, client, device, arch } = clientInfo(a, t);
-        const rows: [string, string | number | undefined][] = [
+        const rows: [string, ReactNode][] = [
           [t('时间', 'Time'), new Date(e.At * 1000).toLocaleString()],
           [t('操作', 'Operation'), e.Operation && operations[e.Operation]?.label],
           [t('操作对象', 'Target'), e.Target === '*' ? t('全部凭证', 'All credentials') : e.Target],
@@ -62,7 +63,7 @@ export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onCl
           [t('耗时', 'Duration'), a?.Duration],
           ['IP', e.IP],
           [t('代理对端', 'Proxy peer'), e.Peer],
-          [t('归属地', 'Region'), [e.Region, e.ISP].filter(Boolean).join(' · ')],
+          [t('归属地', 'Region'), e.IP && <IpLocation region={e.Region} isp={e.ISP} asOrg={e.ASOrg} />],
           [t('操作系统', 'Operating system'), system],
           [t('客户端', 'Client'), client],
           [t('设备类型', 'Device type'), device],

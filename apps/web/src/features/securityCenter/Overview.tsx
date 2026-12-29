@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { IpLocation } from '@/components/common/IpLocation';
 import { Button } from '@/components/ui/Button';
 import { IconBan, IconChevronLeft, IconChevronRight, IconGlobe, IconKey, IconShield, IconTriangleAlert } from '@/components/ui/icons';
 import { labels, type BanSummary, type Dashboard, type Item, type Translate } from './security';
@@ -43,7 +44,7 @@ function Rank({ title, items, t, names }: {
   </section>;
 }
 
-// 按服务端窗口补齐趋势空桶。排行保留 IP 下钻入口，快捷封禁复用事件列表的状态和确认流程。
+// 按服务端窗口补齐趋势空桶。归属组织只随单个 IP 展示，地区排行继续按城市汇总。
 export function Overview({ data, bans, t, inspect, pager, banAction }: Props) {
   const names = labels(t);
   const bars = Array<number>(data.Step === 3600 ? 24 : Math.round((data.Now - data.Since) / data.Step)).fill(0);
@@ -95,13 +96,13 @@ export function Overview({ data, bans, t, inspect, pager, banAction }: Props) {
       <h3>{t('可疑 IP 排行', 'Suspicious IPs')}</h3>
       <div className={s.scroll}><table>
         <thead><tr>
-          <th>IP</th><th>{t('归属地 / 运营商', 'Region / ISP')}</th>
+          <th>IP</th><th>{t('归属地', 'Region')}</th>
           <th>{t('异常事件', 'Events')}</th><th>{t('高风险', 'High risk')}</th>
           <th>{t('最近出现', 'Last seen')}</th><th>Fail2ban</th><th>{t('操作', 'Actions')}</th>
         </tr></thead>
         <tbody>{data.IPs?.map(v => <tr key={v.Label}>
           <td><button className={s.link} onClick={() => inspect(v.Label)}>{v.Label}</button></td>
-          <td>{v.Region || '—'} {v.ISP && <span className={s.badge}>{v.ISP}</span>}</td>
+          <td><IpLocation region={v.Region} isp={v.ISP} asOrg={v.ASOrg} /></td>
           <td>{v.N}</td><td className={v.High ? s.risk : ''}>{v.High}</td>
           <td>{new Date(v.Last * 1000).toLocaleString()}</td>
           <td>{!blocked ? '—' : blocked.has(v.Label) ? t('已封禁', 'Banned') : t('未封禁', 'Not banned')}</td>

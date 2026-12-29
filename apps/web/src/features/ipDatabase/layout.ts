@@ -5,6 +5,7 @@ export const presets: Record<Exclude<Format, 'mapped'>, Mapping> = {
   standard_5: { country: 1, province: 2, city: 3, isp: 4, alpha2_code: 5 },
   legacy_5: { country: 1, province: 3, city: 4, isp: 5 },
   extended_6: { country: 1, province: 2, city: 3, district: 4, township: 5, isp: 6 },
+  asn_7: { country: 1, province: 2, city: 3, district: 4, isp: 5, asn: 6, as_org: 7 },
 };
 
 // 同一文件换了布局也可单独预览，生效库仍按原映射查询。

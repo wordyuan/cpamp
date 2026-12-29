@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
@@ -68,6 +69,11 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			defer controller.SetReadDeadline(time.Time{})
 		}
 		err = manager.Upload(r.Context(), family, revision, params.Get("name"), r.Body)
+		// 请求体读取超时单独提示，便于区分慢速上传和无效文件。
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			response.JSON(w, http.StatusRequestTimeout, map[string]string{"code": "upload_timeout"})
+			return
+		}
 	case "/usage-service/ipregion/select":
 		err = manager.Select(r.Context(), family, revision, params.Get("source"), layout)
 	case "/usage-service/ipregion/delete":

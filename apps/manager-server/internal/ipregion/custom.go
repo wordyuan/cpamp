@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/service"
@@ -113,7 +115,7 @@ func openSingle(path string, i int, layout Layout) (*Resolver, error) {
 		if raw == "" {
 			continue
 		}
-		// 段数只能推荐预设，其他布局先保留样本，必须明确映射后才能应用。
+		// 五至七段只按列数推荐预设，用户仍可根据样本改用自定义映射。
 		count := strings.Count(raw, "|") + 1
 		r.sample = raw
 		if count >= 2 && layout.Format == "" {
@@ -122,6 +124,8 @@ func openSingle(path string, i int, layout Layout) (*Resolver, error) {
 				r.layout.Format = standard
 			case 6:
 				r.layout.Format = extended
+			case 7:
+				r.layout.Format = asn7
 			default:
 				r.layout.Format = "mapped"
 			}
@@ -164,14 +168,23 @@ func (m *Manager) Upload(ctx context.Context, family, revision, name string, bod
 		}
 	}()
 	hash := sha256.New()
+	// 接收耗时包含流式写入和摘要计算，单独记录文件同步与后续校验、保存的耗时。
+	started := time.Now()
 	n, err := io.Copy(io.MultiWriter(f, hash), io.LimitReader(body, MaxUploadSize+1))
+	received := time.Now()
 	if n > MaxUploadSize {
 		err = ErrTooLarge
 	}
 	if err == nil {
 		err = f.Sync()
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
+	err = errors.Join(err, f.Close())
+	closed := time.Now()
+	defer func() {
+		log.Printf("ip2region upload family=%s bytes=%d receive=%s sync_close=%s validate_save=%s",
+			family, n, received.Sub(started), closed.Sub(received), time.Since(closed))
+	}()
+	if err != nil {
 		return err
 	}
 	r, err := openSingle(f.Name(), i, Layout{})

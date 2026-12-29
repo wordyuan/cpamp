@@ -40,6 +40,7 @@ export type Item = {
   High: number;
   Region: string;
   ISP: string;
+  ASOrg?: string;
 };
 
 export type SecurityEvent = {
@@ -74,6 +75,7 @@ export type SecurityEvent = {
   Risk: boolean;
   Region: string;
   ISP: string;
+  ASOrg?: string;
 };
 
 export type Board = {
@@ -117,7 +119,7 @@ export type BanSummary = { Unique: number; Matches: string[] };
 export type Bans = {
   Page: number;
   Total: number;
-  Bans: { IP: string; Jail: string; Until: string; Region?: string; Reason?: string }[];
+  Bans: { IP: string; Jail: string; Until: string; Region?: string; ISP?: string; ASOrg?: string; Reason?: string }[];
   ReasonsUnavailable?: boolean;
   Cloudflare: string;
 };

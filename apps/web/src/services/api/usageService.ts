@@ -1817,6 +1817,7 @@ export interface MonitoringAnalyticsClientIPStatRow {
   region?: string;
   /** 离线库提供的运营商，缺省时隐藏标签。 */
   isp?: string;
+  as_org?: string;
   calls: number;
   success_calls: number;
   failure_calls: number;

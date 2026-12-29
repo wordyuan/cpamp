@@ -179,6 +179,38 @@ func TestCustomSurvivesOfficialInstall(t *testing.T) {
 	}
 }
 
+// 七段样本推荐 ASN 预设，空区县不影响 ISP、ASN 和 AS 组织的列号。
+func TestASNDatabase(t *testing.T) {
+	ctx := context.Background()
+	m := NewManager("", t.TempDir())
+	defer m.Close()
+	const raw = "中国|广东省|深圳市||电信|AS4134|CHINANET Backbone"
+	status, err := m.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Upload(ctx, "ipv6", status[1].Revision, "asn.xdb", bytes.NewReader(fixtureXDB(xdb.IPv6, raw))); err != nil {
+		t.Fatal(err)
+	}
+	status, err = m.Status()
+	if err != nil || status[1].Custom == nil || status[1].Custom.Format != asn7 || status[1].Active != nil {
+		t.Fatalf("unexpected candidate: %+v %v", status[1], err)
+	}
+	const ip = "2001:4860:4860::8888"
+	layout := Layout{Format: asn7}
+	want := Result{Region: "中国 · 广东省 · 深圳市", Detail: "中国 · 广东省 · 深圳市", ISP: "电信", ASN: "AS4134", ASOrg: "CHINANET Backbone"}
+	p, err := m.TestIP(ip, "ipv6", status[1].Revision, "candidate", layout)
+	if err != nil || p.Result != want || p.Raw != raw {
+		t.Fatalf("preview: %+v %v", p, err)
+	}
+	if err := m.Select(ctx, "ipv6", status[1].Revision, "custom", layout); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Lookup(ip); got != want {
+		t.Fatalf("active: %+v", got)
+	}
+}
+
 // 多段库先看原始值再指定列，替换文件和修改映射都不应影响当前查询。
 func TestMappedDatabase(t *testing.T) {
 	ctx, data := context.Background(), t.TempDir()
@@ -193,7 +225,7 @@ func TestMappedDatabase(t *testing.T) {
 		return status[0]
 	}
 	const ip = "8.8.8.8"
-	const raw = "中国||山东省|济南市|历下区|泉城路街道|117.1|36.7|联通|CN|AS4837"
+	const raw = "中国||山东省|济南市|历下区|泉城路街道|117.1|36.7|联通|CN|AS4837|China Unicom|CNY"
 	if err := m.Upload(ctx, "ipv4", state().Revision, "full.xdb", bytes.NewReader(fixtureXDB(xdb.IPv4, raw))); err != nil {
 		t.Fatal(err)
 	}
@@ -205,19 +237,19 @@ func TestMappedDatabase(t *testing.T) {
 	if err != nil || p.Raw != raw || p.Result != (Result{}) {
 		t.Fatalf("raw preview: %+v %v", p, err)
 	}
-	for _, bad := range []map[string]int{nil, {"country": 0}, {"isp": 12}, {"country": 1, "city": 1}, {"longitude": 7, "latitude": 7}, {"region": 2}} {
+	for _, bad := range []map[string]int{nil, {"country": 0}, {"currency": 14}, {"asn": 11, "as_org": 11}, {"country": 1, "city": 1}, {"longitude": 7, "latitude": 7}, {"region": 2}} {
 		if err := m.Select(ctx, "ipv4", staged.Revision, "custom", Layout{Format: "mapped", Mapping: bad}); !errors.Is(err, ErrFormat) {
 			t.Fatalf("accepted %v: %v", bad, err)
 		}
 	}
 	layout := Layout{Format: "mapped", Mapping: map[string]int{"country": 1, "province": 3, "city": 4, "district": 5, "township": 6, "isp": 9,
-		"longitude": 7, "latitude": 8, "alpha2_code": 10, "asn": 11}}
+		"longitude": 7, "latitude": 8, "alpha2_code": 10, "asn": 11, "as_org": 12, "currency": 13}}
 	p, err = m.TestIP(ip, "ipv4", staged.Revision, "candidate", layout)
 	if err != nil || p.Region != "中国 · 山东省 · 济南市" || p.Detail != "中国 · 山东省 · 济南市 · 历下区 · 泉城路街道" || p.ISP != "联通" {
 		t.Fatalf("mapped preview: %+v %v", p, err)
 	}
-	if p.Longitude != "117.1" || p.Latitude != "36.7" || p.Alpha2Code != "CN" || p.ASN != "AS4837" {
-		t.Fatalf("missing network fields: %+v", p)
+	if p.Longitude != "117.1" || p.Latitude != "36.7" || p.Alpha2Code != "CN" || p.ASN != "AS4837" || p.ASOrg != "China Unicom" || p.Currency != "CNY" {
+		t.Fatalf("missing mapped fields: %+v", p)
 	}
 	if err := m.Select(ctx, "ipv4", staged.Revision, "custom", layout); err != nil {
 		t.Fatal(err)

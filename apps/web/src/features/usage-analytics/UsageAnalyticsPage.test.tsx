@@ -1123,6 +1123,7 @@ describe('UsageAnalyticsPage', () => {
   it('renders the Client IP tab with per-IP ranking and monitoring drilldown', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
     usageState.clientIPRows[0].isp = '中国电信';
+    usageState.clientIPRows[0].asOrg = 'CHINANET Backbone';
     mocks.usageState = usageState;
     const renderer = renderPage();
     const text = getText(renderer.root);
@@ -1135,6 +1136,7 @@ describe('UsageAnalyticsPage', () => {
     expect(text).toContain('中国 · 广东省 · 深圳市');
     const cells = renderer.root.findAllByType('tbody')[0].findAllByType('tr')[0].findAllByType('td');
     expect(getText(cells[2].findByProps({ title: '中国电信' }))).toBe('中国电信');
+    expect(getText(cells[2].findByType('small'))).toBe('CHINANET Backbone');
     expect(text).toContain('203.0.113.1');
     expect(text).toContain('usage_analytics.client_ip_unknown');
     expect(text).toContain('usage_analytics.client_ip_detail_title');
@@ -1151,7 +1153,16 @@ describe('UsageAnalyticsPage', () => {
     );
   });
 
-  it('leaves the region alone when the ISP is missing', () => {
+  it('shows the organization without an ISP or a tooltip', () => {
+    const usageState = createUsageState({ activeTab: 'clientIPs' });
+    usageState.clientIPRows[0].asOrg = 'Example Network';
+    mocks.usageState = usageState;
+    const cell = renderPage().root.findAllByType('tbody')[0].findAllByType('tr')[0].findAllByType('td')[2];
+    expect(getText(cell)).toContain('Example Network');
+    expect(cell.findAll((node) => node.props.title !== undefined)).toHaveLength(0);
+  });
+
+  it('leaves the region alone when the ISP and organization are missing', () => {
     mocks.usageState = createUsageState({ activeTab: 'clientIPs' });
     const rows = renderPage().root.findAllByType('tbody')[0].findAllByType('tr');
     const region = rows[0].findAllByType('td')[2];

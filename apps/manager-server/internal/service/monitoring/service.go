@@ -772,6 +772,7 @@ type AccountModelStatRow struct {
 type ClientIPStatRow struct {
 	Region              string                `json:"region,omitempty"`
 	ISP                 string                `json:"isp,omitempty"`
+	ASOrg               string                `json:"as_org,omitempty"`
 	ClientIP            string                `json:"client_ip"`
 	Calls               int64                 `json:"calls"`
 	SuccessCalls        int64                 `json:"success_calls"`
@@ -4168,7 +4169,7 @@ type clientIPStatAccumulator struct {
 	latencySamples int64
 }
 
-// 先合并同一 IP 的模型和计费分组，每个地址只查询一次，归属地有区县时显示到区县。
+// 先合并同一 IP 的模型和计费分组，每个地址只查询一次，分别返回区县级归属地、运营商和归属组织。
 func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
 	grouped := map[string]*clientIPStatAccumulator{}
 	for _, stat := range stats {
@@ -4217,7 +4218,7 @@ func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map
 	result := make([]ClientIPStatRow, 0, len(grouped))
 	for _, entry := range grouped {
 		location := s.IPRegions.Lookup(entry.row.ClientIP)
-		entry.row.Region, entry.row.ISP = location.DisplayRegion(), location.ISP
+		entry.row.Region, entry.row.ISP, entry.row.ASOrg = location.DisplayRegion(), location.ISP, location.ASOrg
 		entry.row.SuccessRate = ratio(entry.row.SuccessCalls, entry.row.Calls)
 		entry.row.Models = sortedAccountModelStats(entry.models)
 		if entry.latencySamples > 0 {

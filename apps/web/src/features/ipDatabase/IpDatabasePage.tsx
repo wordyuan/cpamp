@@ -12,7 +12,7 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useAuthStore } from '@/stores';
 import { databaseApi, extraFields, type Change, type DatabaseStatus, type Draft, type Family, type Preview, type Target } from './api';
-import { DatabaseCard } from './DatabaseCard';
+import { DatabaseCard, type UploadProgress } from './DatabaseCard';
 import { hasCandidate, lookupFamily } from './layout';
 import s from './IpDatabasePage.module.scss';
 
@@ -43,6 +43,7 @@ export function IpDatabasePage() {
   const [ip, setIp] = useState('');
   const [result, setResult] = useState<Preview>();
   const [busy, setBusy] = useState<'test' | 'load' | { family: Family; action: Change['action'] }>();
+  const [upload, setUpload] = useState<UploadProgress>();
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -67,12 +68,14 @@ export function IpDatabasePage() {
   const selected = options.find(option => option.value === preferred) ?? options[0];
   const target = selected?.value;
 
-  // 串行执行页面操作，写入后重新读取状态，避免根据请求内容推断生效文件。
+  // 串行执行操作，分别跟踪浏览器发送、服务端确认和状态刷新，旧请求不能更新新上传的进度。
   async function run(action: 'load' | 'test' | { status: DatabaseStatus; change: Change }) {
     if ((!demo && (!base || !key)) || request.current) return;
     const controller = new AbortController();
     const { signal } = controller;
     request.current = controller;
+    let uploaded: Family | undefined;
+    setUpload(undefined);
     setBusy(typeof action === 'string' ? action : { family: action.status.family, action: action.change.action });
     setError('');
     setMessage('');
@@ -87,7 +90,6 @@ export function IpDatabasePage() {
         if (!signal.aborted) setResult(preview);
         return;
       }
-      let uploaded: Family | undefined;
       if (action !== 'load') {
         const { status, change } = action;
         if (change.action === 'upload') {
@@ -95,9 +97,17 @@ export function IpDatabasePage() {
             setError('too_large');
             return;
           }
+          const { file } = change;
+          if (!demo) setUpload({ file, loaded: 0 });
+          await api.change(status, change, signal, ({ loaded, rate }) => {
+            if (request.current === controller && !uploaded) setUpload({ file, loaded, rate });
+          });
+          if (signal.aborted) return;
           uploaded = status.family;
+          if (!demo) setUpload({ file, loaded: file.size, confirmed: true });
+        } else {
+          await api.change(status, change, signal);
         }
-        await api.change(status, change, signal);
       }
       const next = await api.status(signal);
       if (signal.aborted) return;
@@ -119,13 +129,25 @@ export function IpDatabasePage() {
       }
     } catch (err) {
       if (signal.aborted) return;
-      const response = axios.isAxiosError(err) ? err.response : undefined;
+      if (uploaded) {
+        setError('upload_refresh');
+        return;
+      }
+      const failure = axios.isAxiosError(err) ? err : undefined;
+      const response = failure?.response;
+      const timedOut = failure?.code === 'ECONNABORTED' || failure?.code === 'ETIMEDOUT' ||
+        response?.status === 408 || response?.status === 504;
+      if (typeof action === 'object' && action.change.action === 'upload' && timedOut) {
+        setError('upload_timeout');
+        return;
+      }
       const code = demo && err instanceof Error ? err.message :
         response?.status === 413 ? 'too_large' : response?.data?.code;
       setError(['too_large', 'changed', 'input', 'database', 'format', 'active', 'busy'].includes(code) ? code : 'request');
     } finally {
       if (request.current === controller) {
         request.current = null;
+        setUpload(undefined);
         setBusy(undefined);
       }
     }
@@ -192,7 +214,9 @@ export function IpDatabasePage() {
     {databases.length > 0 && <>
       <div className={s.cards}>
         {databases.map(status => <DatabaseCard key={status.family + status.revision}
-          status={status} draft={drafts[status.family] ?? initialDraft(status)} busy={!!busy} processing={typeof busy === 'object' && busy.family === status.family ? busy.action : undefined}
+          status={status} draft={drafts[status.family] ?? initialDraft(status)} busy={!!busy}
+          processing={typeof busy === 'object' && busy.family === status.family ? busy.action : undefined}
+          upload={upload}
           onDraft={draft => {
             setDrafts(previous => ({ ...previous, [status.family]: draft }));
             setResult(undefined);

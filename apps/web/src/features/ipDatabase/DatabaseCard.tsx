@@ -4,15 +4,19 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Select } from '@/components/ui/Select';
 import { IconArrowUpFromLine, IconTrash2 } from '@/components/ui/icons';
+import { formatFileSize } from '@/utils/format';
 import { roles, type Change, type DatabaseFile, type DatabaseStatus, type Draft, type Format, type Source } from './api';
 import { hasCandidate, presets } from './layout';
 import s from './IpDatabasePage.module.scss';
+
+export type UploadProgress = { file: File; loaded: number; rate?: number; confirmed?: boolean };
 
 type Props = {
   status: DatabaseStatus;
   draft: Draft;
   busy: boolean;
   processing?: Change['action'];
+  upload?: UploadProgress;
   onDraft: (draft: Draft) => void;
   onChange: (change: Change) => void;
 };
@@ -20,8 +24,28 @@ type Props = {
 const sources: Source[] = ['official', 'custom'];
 const description = (file: DatabaseFile) => file.name + ' · ' + (file.size / 1048576).toFixed(2) + ' MiB';
 
-// 生效区始终使用服务端状态。修改选项和上传候选文件不会改变当前查询结果。
-export function DatabaseCard({ status, draft, busy, processing, onDraft, onChange }: Props) {
+// 进度条只计浏览器发送的字节数，发送完后仍需等待服务端确认并刷新候选库。
+function UploadStatus({ file, loaded, rate, confirmed }: UploadProgress) {
+  const { t } = useTranslation();
+  const percent = file.size ? Math.floor(loaded / file.size * 100) : 0;
+  const phase = confirmed ? 'upload_refreshing' : percent === 100 ? 'upload_waiting' : 'uploading';
+  return <div className={s.current}>
+    <div className={s.between}>
+      <strong>{file.name}</strong>
+      <span>{percent}%</span>
+    </div>
+    <progress className={s.progress} aria-label={t('ip_database.uploading')} max={100} value={percent} />
+    <div className={s.between}>
+      <small role="status">{t('ip_database.' + phase)}</small>
+      <small>{formatFileSize(loaded)} / {formatFileSize(file.size)}
+        {percent < 100 && !!rate && ' · ' + formatFileSize(rate) + '/s'}
+      </small>
+    </div>
+  </div>;
+}
+
+// 生效区始终使用服务端状态。上传进度和按样本段数推荐的格式只用于待应用文件。
+export function DatabaseCard({ status, draft, busy, processing, upload, onDraft, onChange }: Props) {
   const { t, i18n } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState<Extract<Change, { action: 'upload' | 'delete' }>>();
@@ -33,8 +57,11 @@ export function DatabaseCard({ status, draft, busy, processing, onDraft, onChang
   const showCustom = draft.source === 'custom';
   const format = showCustom ? draft.format : 'standard_5';
   const fields = custom?.sample?.split('|') ?? [];
-  const formats: Format[] = fields.length === 5 ? ['standard_5', 'legacy_5', 'mapped']
-    : fields.length === 6 ? ['extended_6', 'mapped'] : ['mapped'];
+  const formats: Format[] = [];
+  if (fields.length === 5) formats.push('standard_5', 'legacy_5');
+  if (fields.length === 6) formats.push('extended_6');
+  if (fields.length === 7) formats.push('asn_7');
+  formats.push('mapped');
   const needsMapping = format === 'mapped' && !Object.keys(draft.mapping ?? {}).length;
 
   // 同一列最多用于一个字段，取消选择时从请求中移除该字段。
@@ -140,6 +167,7 @@ export function DatabaseCard({ status, draft, busy, processing, onDraft, onChang
         </Button>}
       </div>
     </div>
+    {processing === 'upload' && upload && <UploadStatus {...upload} />}
     {confirm && custom && <Modal open width={440} onClose={() => setConfirm(undefined)}
       title={t(confirm.action === 'delete' ? 'ip_database.remove' : 'ip_database.replace')}
       footer={<>

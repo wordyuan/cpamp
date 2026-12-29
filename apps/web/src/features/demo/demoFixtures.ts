@@ -1901,10 +1901,10 @@ const demoClientIPs = [
   '203.0.113.26',
 ];
 
-// 文档示例地址没有真实归属地，用固定数据模拟运营商缺失或名称较长的情况。
-const demoClientRegions: Record<string, { region: string; isp?: string }> = {
-  '203.0.113.26': { region: '中国 · 广东省 · 深圳市', isp: '中国电信' },
-  '198.51.100.8': { region: 'Japan · Tokyo' },
+// 文档示例地址使用固定归属地，覆盖运营商与归属组织独立缺失的情况。
+const demoClientRegions: Record<string, { region: string; isp?: string; as_org?: string }> = {
+  '203.0.113.26': { region: '中国 · 广东省 · 深圳市', isp: '中国电信', as_org: 'CHINANET Backbone' },
+  '198.51.100.8': { region: 'Japan · Tokyo', as_org: 'Example Network' },
   '192.0.2.17': { region: '中国 · 上海市', isp: '中国联通' },
   '2001:db8:42::7': { region: 'United States · California · San Francisco', isp: 'Example Network Services' },
   '192.0.2.81': { region: '中国 · 浙江省 · 杭州市', isp: '中国移动' },

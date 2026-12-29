@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { isDemoMode } from '@/features/demo/demoMode';
+import { IpLocation } from '@/components/common/IpLocation';
 import { Select } from '@/components/ui/Select';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { SecurityCenterPage } from './SecurityCenterPage';
@@ -29,7 +30,7 @@ vi.mock('@/stores', () => ({ useAuthStore: () => 'demo' }));
 vi.mock('@/hooks/usePanelFeatureAvailability', () => ({
   usePanelFeatureAvailability: () => ({ managerServiceBase: '/demo' }),
 }));
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'zh-CN' }, t: (key: string) => key }) }));
 vi.mock('@/features/demo/demoMode', () => ({ isDemoMode: vi.fn(() => true) }));
 
 // 每个用例使用独立的本地存储，允许在同一用例内卸载后重新进入页面。
@@ -331,13 +332,16 @@ describe('SecurityCenter', () => {
     let view!: ReactTestRenderer;
     try {
       await act(async () => {
-        view = create(<AuditDetails event={{ ...event, PossibleForward: upstream }} onClose={() => {}} t={zh => zh} />);
+        const record = { ...event, ASOrg: 'Panel Network', PossibleForward: { ...upstream, ASOrg: 'Upstream Network' } };
+        view = create(<AuditDetails event={record} onClose={() => {}} t={zh => zh} />);
       });
       const [panel, cpa] = view.root.findAllByType('section');
       const values = panel.findAllByType('dd').flatMap(el => el.children);
       expect(values).toEqual(expect.arrayContaining([
         'Windows 11', 'Microsoft Edge 132.0.2957.115', '桌面设备', 'x86-64', '64 位',
       ]));
+      expect(panel.findByType(IpLocation).findByType('small').children).toContain('Panel Network');
+      expect(cpa.findByType(IpLocation).findByType('small').children).toContain('Upstream Network');
       expect(values).not.toContain(event.Audit!.UserAgent);
       const raw = panel.findByType('details');
       expect(raw.props.open).toBeFalsy();
@@ -354,7 +358,7 @@ describe('SecurityCenter', () => {
   it('requests folded audit pages and reloads the original records from page one', async () => {
     const board = demoBoard({ ...empty, tab: 'audit', days: 1, page: 1, pageSize: 10 });
     const event = board.Events!.find(e => e.Operation === 'files_download')!;
-    const upstream = { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1' };
+    const upstream = { ...event, ID: 2, Source: 'CPA', IP: '172.22.0.1', Region: 'local', ISP: '', ASOrg: undefined };
     const panel = { ...event, ID: 1, Source: 'CPAMP', IP: '203.0.113.9', Peer: '172.24.0.1',
       Audit: { Duration: '16ms', UserAgent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/132.0.0.0 Safari/537.36 Edg/132.0.0.0', Language: 'zh-CN' } };
     board.Bridge = false;
@@ -378,7 +382,9 @@ describe('SecurityCenter', () => {
       expect(get.mock.lastCall?.[1]?.params).toMatchObject({ fold: true, page: 2 });
       expect(rows()).toHaveLength(1);
       expect(rows()[0].findAllByType('td')[2].children).toContain('203.0.113.9');
-      expect(view.root.findByType('details').findByType('small').children).toContain('172.22.0.1');
+      const forward = view.root.findByType('details');
+      expect(forward.findByType('small').children).toContain('172.22.0.1');
+      expect(forward.findByType(IpLocation).findAllByType('span').flatMap(el => el.children)).toContain('usage_analytics.client_ip_local');
       expect(rows()[0].findByProps({ title: event.Target }).children).toContain(event.Target);
       await act(async () => rows()[0].findByType('button').props.onClick());
       const drawer = view.root.findByType('aside');
@@ -522,7 +528,7 @@ describe('SecurityCenter', () => {
     }
   });
 
-  it('keeps the full city and ISP when opening security events from a ranked IP', async () => {
+  it('keeps the city, ISP and organization when opening security events from a ranked IP', async () => {
     vi.stubGlobal('window', pageWindow());
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     let view!: ReactTestRenderer;
@@ -531,14 +537,15 @@ describe('SecurityCenter', () => {
       const cells = () => view.root.findByType('tbody').findAllByType('tr')[0].findAllByType('td');
       const address = cells()[0].findByType('button');
       const ip = address.children[0];
-      const region = cells()[1];
-      expect(region.children).toContain('中国 · 广东省 · 深圳市');
-      expect(region.findByType('span').children).toContain('中国电信');
+      const region = cells()[1].findByType(IpLocation);
+      expect(region.findAllByType('span').flatMap(el => el.children)).toContain('中国 · 广东省 · 深圳市');
+      expect(region.findByProps({ title: '中国电信' }).children).toContain('中国电信');
+      expect(region.findByType('small').children).toContain('CHINANET Backbone');
+      const rankedLocation = region.props;
       await act(async () => address.props.onClick());
       const event = cells();
       expect(event[2].children).toContain(ip);
-      expect(event[3].children).toContain('中国 · 广东省 · 深圳市');
-      expect(event[3].findByType('span').children).toContain('中国电信');
+      expect(event[3].findByType(IpLocation).props).toEqual(rankedLocation);
     } finally {
       await act(async () => view?.unmount());
       vi.unstubAllGlobals();
@@ -562,7 +569,9 @@ describe('SecurityCenter', () => {
       const switchTo = (id: string) => view.root.findByProps({ role: 'tab', id }).props.onClick();
       expect(view.root.findAllByType('tbody')).toHaveLength(1);
       expect(view.root.findAllByType('form')).toHaveLength(0);
-      expect(rows(0)[0].findAllByType('td')[1].children).toContain('中国 · 广东省 · 深圳市');
+      const location = rows(0)[0].findAllByType('td')[1].findByType(IpLocation);
+      expect(location.props).toMatchObject({ region: '中国 · 广东省 · 深圳市', isp: '中国电信' });
+      expect(location.findByType('small').children).toContain('CHINANET Backbone');
       const size = () => view.root.findAllByType(Select).find(v => v.props.ariaLabel === '每页条数')!;
       await act(async () => size().props.onChange('20'));
       expect(rows(0)).toHaveLength(20);

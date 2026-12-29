@@ -2,7 +2,8 @@ import { listKinds } from './security';
 import type { Bans, BanSummary, Board, HistoryScope, Item, Paging, Query, SecurityEvent } from './security';
 
 const banned = Array.from({ length: 23 }, (_, i) => ({
-  IP: '192.0.2.' + (15 + i), Jail: 'permanent', Until: '', Region: '中国 · 广东省 · 深圳市', Reason: '重复探测敏感路径',
+  IP: '192.0.2.' + (15 + i), Jail: 'permanent', Until: '', Region: '中国 · 广东省 · 深圳市',
+  ISP: '中国电信', ASOrg: 'CHINANET Backbone', Reason: '重复探测敏感路径',
 }));
 
 // 模拟宿主机分页，名单与历史各自维护页码。
@@ -16,7 +17,7 @@ export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
 
-// 列表和清理预览共用演示记录，只有 CPAMP 的管理审计附带客户端提示。
+// 列表和清理预览共用演示记录，按 IP 提供可选归属组织，只有 CPAMP 的管理审计附带客户端提示。
 function demoEvents(now: number): SecurityEvent[] {
   const events: SecurityEvent[] = Array.from({ length: 320 }, (_, i) => {
     const [Kind, Status, Path, Method, Operation] = ([
@@ -43,6 +44,7 @@ function demoEvents(now: number): SecurityEvent[] {
       IP: i % 3 === 0 ? '192.0.2.15' : (i % 3 === 1 ? '198.51.100.' : '203.0.113.') + (i % 36 + 1),
       Region: ['中国 · 广东省 · 深圳市', '日本 · 大阪府 · 大阪市', '美国 · 加利福尼亚州 · 旧金山'][i % 3],
       ISP: i % 3 === 0 ? '中国电信' : '',
+      ASOrg: i % 3 === 0 ? 'CHINANET Backbone' : undefined,
       Method, Operation, Eligible: true,
       Target: Operation?.startsWith('files_') && Operation !== 'files_list' ? 'demo-' + i + '.json' : undefined,
       Audit: Operation ? {
@@ -78,7 +80,7 @@ export function demoHistoryCount(scope: HistoryScope) {
   }).length;
 }
 
-// 示例地址使用固定的城市级归属地，确保同一 IP 在排行与事件明细中显示一致。
+// 同一 IP 在排行与事件明细中展示相同的归属组织，地区汇总只使用地名。
 export function demoBoard(q: Query): Board {
   const now = Math.floor(Date.now() / 1000);
   const Step = q.days === 1 ? 3600 : 86400;
@@ -93,7 +95,7 @@ export function demoBoard(q: Query): Board {
     const result = new Map<string, Item>();
     for (const e of suspicious) {
       const Label = label(e);
-      const item = result.get(Label) ?? { Label, N: 0, High: 0, Last: e.At, Region: e.Region, ISP: e.ISP };
+      const item = result.get(Label) ?? { Label, N: 0, High: 0, Last: e.At, Region: e.Region, ISP: e.ISP, ASOrg: e.ASOrg };
       item.N++;
       if (e.Risk) item.High++;
       result.set(Label, item);

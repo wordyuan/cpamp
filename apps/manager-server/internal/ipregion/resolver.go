@@ -14,7 +14,7 @@ import (
 	"github.com/lionsoul2014/ip2region/binding/golang/service"
 )
 
-// Result 保留城市级归属地供统计，区县用于单个 IP 的展示，乡镇仅用于测试查询。
+// Result 保留城市级归属地供统计，区县用于单个 IP 的展示，乡镇、AS 信息和货币供测试查询展示。
 type Result struct {
 	Region     string `json:"region"`
 	District   string `json:"district,omitempty"`
@@ -24,6 +24,8 @@ type Result struct {
 	Longitude  string `json:"longitude,omitempty"`
 	Latitude   string `json:"latitude,omitempty"`
 	ASN        string `json:"asn,omitempty"`
+	ASOrg      string `json:"as_org,omitempty"`
+	Currency   string `json:"currency,omitempty"`
 }
 
 // DisplayRegion 仅在有独立区县时追加地名，缺少上级地名时也不产生多余分隔符。
@@ -116,6 +118,7 @@ const (
 	standard = "standard_5"
 	legacy   = "legacy_5"
 	extended = "extended_6"
+	asn7     = "asn_7"
 )
 
 // familyIndex 与 names、快照和独立配置的 IPv4、IPv6 顺序一致。
@@ -132,19 +135,21 @@ type Layout struct {
 	Mapping map[string]int `json:"mapping,omitempty"`
 }
 
-var roles = [...]string{"country", "province", "city", "district", "township", "isp", "alpha2_code", "longitude", "latitude", "asn"}
+var roles = [...]string{"country", "province", "city", "district", "township", "isp", "alpha2_code", "longitude", "latitude", "asn", "as_org", "currency"}
 
 // 预设与自定义布局使用相同的列名。旧版第二列为区域，不参与归属地展示。
 var presetColumns = map[string]map[string]int{
 	standard: {"country": 1, "province": 2, "city": 3, "isp": 4, "alpha2_code": 5},
 	legacy:   {"country": 1, "province": 3, "city": 4, "isp": 5},
 	extended: {"country": 1, "province": 2, "city": 3, "district": 4, "township": 5, "isp": 6},
+	asn7:     {"country": 1, "province": 2, "city": 3, "district": 4, "isp": 5, "asn": 6, "as_org": 7},
 }
 
-// 自定义映射至少使用一个字段，同一列不能承担多个含义。
+// 预设要求段数完全匹配。自定义映射至少使用一个字段，同一列不能承担多个含义。
 func (l Layout) valid(count int) bool {
 	if l.Format != "mapped" {
-		return len(l.Mapping) == 0 && ((count == 5 && (l.Format == standard || l.Format == legacy)) || (count == 6 && l.Format == extended))
+		return len(l.Mapping) == 0 && ((count == 5 && (l.Format == standard || l.Format == legacy)) ||
+			(count == 6 && l.Format == extended) || (count == 7 && l.Format == asn7))
 	}
 	used := make(map[int]bool)
 	for _, role := range roles {
@@ -158,7 +163,7 @@ func (l Layout) valid(count int) bool {
 	return len(used) > 0 && len(used) == len(l.Mapping)
 }
 
-// 保留空列的位置，按国家到乡镇的顺序输出，城市级统计不受明细字段影响。
+// 保留空列的位置，按国家到乡镇的顺序输出，货币仅从映射列读取，不按国家推断。
 func (l Layout) parse(raw string) Result {
 	if raw == "" {
 		return Result{}
@@ -184,8 +189,8 @@ func (l Layout) parse(raw string) Result {
 		return v
 	}
 	result := Result{
-		ISP: value("isp"), Alpha2Code: value("alpha2_code"), ASN: value("asn"),
-		Longitude: value("longitude"), Latitude: value("latitude"),
+		ISP: value("isp"), Alpha2Code: value("alpha2_code"), ASN: value("asn"), ASOrg: value("as_org"),
+		Currency: value("currency"), Longitude: value("longitude"), Latitude: value("latitude"),
 	}
 	var parts []string
 	for _, role := range []string{"country", "province", "city", "district", "township"} {

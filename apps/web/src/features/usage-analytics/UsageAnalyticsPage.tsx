@@ -21,6 +21,7 @@ import type {
 import type { BarSeriesOption, HeatmapSeriesOption, LineSeriesOption } from 'echarts/charts';
 import type { ComposeOption, ECElementEvent } from 'echarts/core';
 import { EChartsView } from '@/components/charts/EChartsView';
+import { IpLocation } from '@/components/common/IpLocation';
 import { UsageCoverageWarning } from '@/components/usage/UsageCoverageWarning';
 import type { MonitoringAnalyticsCoverage } from '@/services/api/usageService';
 import { Button } from '@/components/ui/Button';
@@ -3969,7 +3970,7 @@ function DrilldownPreviewPanel({ rows, locale }: { rows: UsageDrilldownEvent[]; 
   );
 }
 
-// 客户端 IP 排行在地名旁展示可选的运营商标签，缺失地名仍显示未知。
+// 客户端 IP 排行在地名旁保留运营商标签，归属组织有值时另起一行。
 function RankTable({
   rows,
   type,
@@ -4074,18 +4075,7 @@ function RankTable({
                 </td>
                 {type === 'clientIP' ? (
                   <td className={styles.ipRegion}>
-                    <span className={styles.ipLocation}>
-                      <span>
-                        {row.region === 'local'
-                          ? t('usage_analytics.client_ip_local')
-                          : row.region || t('usage_analytics.client_ip_unknown')}
-                      </span>
-                      {row.isp && (
-                        <span className={styles.ispBadge} title={row.isp}>
-                          {row.isp}
-                        </span>
-                      )}
-                    </span>
+                    <IpLocation region={row.region} isp={row.isp} asOrg={row.asOrg} />
                   </td>
                 ) : null}
                 <td>{compactNumber(row.requestCount)}</td>

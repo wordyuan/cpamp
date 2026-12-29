@@ -37,6 +37,11 @@ func TestIPRegionAuthorization(t *testing.T) {
 	testutil.DecodeJSON(t, status, &databases)
 	prefix := "/usage-service/ipregion/"
 	params := "?family=ipv4&revision=" + databases[0].Revision
+	req := httptest.NewRequest(http.MethodPost, prefix+"upload"+params+"&name=slow.xdb", timedOutBody{})
+	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, req)
+	testutil.RequireStatus(t, rr, http.StatusRequestTimeout)
 	for _, path := range []string{"upload" + params + "&name=bad.xdb", "select" + params + "&source=custom", "delete" + params} {
 		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, prefix+path, "invalid", testutil.AdminKey), http.StatusBadRequest)
 	}
@@ -44,6 +49,11 @@ func TestIPRegionAuthorization(t *testing.T) {
 	testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodGet, prefix+"test?ip=127.0.0.1", "", testutil.AdminKey), http.StatusOK)
 	testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, "/usage-service/ipregion/update", "{}", testutil.AdminKey), http.StatusBadRequest)
 }
+
+// 模拟请求体在传输中触发读取期限。
+type timedOutBody struct{}
+
+func (timedOutBody) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
 
 // 复用可选的真实 XDB，验证二进制请求、版本绑定、预览及独立切换的 HTTP 契约。
 func TestIPRegionUploadAndApply(t *testing.T) {

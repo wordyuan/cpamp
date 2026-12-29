@@ -51,10 +51,10 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     expect(cards()[0].findAllByType('button').find(b =>
       b.findAllByType('span').some(span => span.children.includes('ip_database.apply')))?.props.disabled).toBe(true);
     await query();
-    expect(view.root.findByType('dl').findByType('code').children[0].toString().split('|')).toHaveLength(9);
+    expect(view.root.findByType('dl').findByType('code').children[0].toString().split('|')).toHaveLength(10);
     const column = (role: string) => cards()[0].findAllByType(Select).find(el => el.props.id === 'ipv4-' + role)!;
     expect(column('region')).toBeUndefined();
-    const mapping = { country: 1, isp: 5, longitude: 6, latitude: 7, asn: 8, alpha2_code: 9 };
+    const mapping = { country: 1, isp: 5, longitude: 6, latitude: 7, asn: 8, alpha2_code: 9, currency: 10 };
     for (const [role, index] of Object.entries(mapping)) {
       await act(async () => column(role).props.onChange(String(index)));
     }
@@ -63,12 +63,12 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     expect(column('isp').props.value).toBe('5');
     await query();
     const values = view.root.findAllByType('dd').map(el => el.children[0]);
-    expect(values.slice(1, 7)).toEqual(['中国', '电信', 'CN', '113.88311', '22.55371', 'AS4134']);
+    expect(values.slice(1, 8)).toEqual(['中国', '电信', 'CN', 'AS4134', 'CNY', '113.88311', '22.55371']);
     await click('apply');
     expect(cards()[0].props.status.active.name).toBe(file.name);
     expect(cards()[0].props.status.active.mapping).toEqual(mapping);
     await query();
-    expect(view.root.findAllByType('dd').map(el => el.children[0]).slice(1, 7)).toEqual(values.slice(1, 7));
+    expect(view.root.findAllByType('dd').map(el => el.children[0]).slice(1, 8)).toEqual(values.slice(1, 8));
     expect(target().props.value).toBe('custom');
     await act(async () => cards()[0].findAllByType(Select)[0].props.onChange('official'));
     await click('apply');
@@ -110,6 +110,77 @@ describe('IP database management', () => {
     await act(async () => view.unmount());
     vi.unstubAllGlobals();
     vi.resetAllMocks();
+  });
+
+  it('tracks the selected upload until the server confirms it and status is refreshed', async () => {
+    const size = 90 * 1024 * 1024;
+    let confirm!: () => void;
+    let refresh!: () => void;
+    post.mockImplementationOnce(() => new Promise(resolve => {
+      confirm = () => resolve({ data: { updated: true } });
+    }));
+    get.mockImplementationOnce(() => new Promise(resolve => {
+      refresh = () => resolve({ data: [staged, ipv6] });
+    }));
+    await upload(size);
+    const cards = view.root.findAllByType(DatabaseCard);
+    const percent = () => cards[0].findByType('progress').props.value;
+    const phase = () => cards[0].findByProps({ role: 'status' }).children[0];
+    expect(cards[1].findAllByType('progress')).toHaveLength(0);
+    expect(percent()).toBe(0);
+    const progress = post.mock.calls[0][2]!.onUploadProgress!;
+    const send = (loaded: number) => act(async () => {
+      progress({ loaded, bytes: size / 2, total: size, rate: 1048576, lengthComputable: true, upload: true });
+    });
+    await send(size / 2);
+    expect(percent()).toBe(50);
+    expect(phase()).toBe('ip_database.uploading');
+    expect(cards[0].findAllByType('small').map(el => el.children.join(''))).toContain('45.00 MB / 90.00 MB · 1.00 MB/s');
+    await send(size);
+    expect(percent()).toBe(100);
+    expect(phase()).toBe('ip_database.upload_waiting');
+    expect(get).toHaveBeenCalledTimes(1);
+    await act(async () => confirm());
+    expect(phase()).toBe('ip_database.upload_refreshing');
+    await act(async () => refresh());
+    expect(view.root.findAllByType('progress')).toHaveLength(0);
+    expect(view.root.findAllByProps({ role: 'status' }).flatMap(el => el.children)).toContain('ip_database.uploaded');
+  });
+
+  it('distinguishes upload timeouts from failed refreshes after a confirmed upload', async () => {
+    post.mockRejectedValueOnce({ code: 'ECONNABORTED' });
+    await upload();
+    expect(view.root.findByProps({ role: 'alert' }).children).toContain('ip_database.error_upload_timeout');
+    expect(view.root.findAllByType('progress')).toHaveLength(0);
+    get.mockRejectedValueOnce({ code: 'ETIMEDOUT' });
+    await upload();
+    expect(view.root.findByProps({ role: 'alert' }).children).toContain('ip_database.error_upload_refresh');
+    expect(view.root.findAllByType('progress')).toHaveLength(0);
+  });
+
+  it('previews the seven-field ASN preset and keeps the AS organization in custom mapping', async () => {
+    const sample = '中国|广东省|深圳市|南山区|电信|AS4134|CHINANET Backbone';
+    const file = { ...custom, format: 'asn_7', sample };
+    get.mockResolvedValueOnce({ data: [{ ...staged, custom: file }, ipv6] });
+    await upload();
+    const card = view.root.findAllByType(DatabaseCard)[0];
+    const format = card.findAllByType(Select)[1];
+    expect(format.props.value).toBe('asn_7');
+    expect(format.props.options.map((o: { value: string }) => o.value)).toEqual(['asn_7', 'mapped']);
+    get.mockResolvedValueOnce({ data: { ip: '8.8.8.8', family: 'ipv4', format: 'asn_7', source: 'custom',
+      raw: sample, isp: '电信', asn: 'AS4134', as_org: 'CHINANET Backbone' } });
+    await act(async () => view.root.findAllByType('input')[0].props.onChange({ target: { value: '8.8.8.8' } }));
+    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+    expect(get.mock.calls[2][1]?.params).toMatchObject({ format: 'asn_7', target: 'candidate' });
+    expect(view.root.findAllByType('dd').map(el => el.children[0]).slice(2, 5)).toEqual(['电信', 'AS4134', 'CHINANET Backbone']);
+    await act(async () => format.props.onChange('mapped'));
+    expect(card.props.draft.mapping).toEqual({ country: 1, province: 2, city: 3, district: 4, isp: 5, asn: 6, as_org: 7 });
+    const fields = card.findAllByType(Select).slice(2);
+    expect(fields.map(el => el.props.id)).toEqual([
+      'ipv4-alpha2_code', 'ipv4-country', 'ipv4-province', 'ipv4-city', 'ipv4-district', 'ipv4-township',
+      'ipv4-isp', 'ipv4-asn', 'ipv4-as_org', 'ipv4-currency', 'ipv4-longitude', 'ipv4-latitude',
+    ]);
+    expect(fields.find(el => el.props.id === 'ipv4-as_org')?.props.value).toBe('7');
   });
 
   it('previews a candidate without activation and applies only the selected family', async () => {

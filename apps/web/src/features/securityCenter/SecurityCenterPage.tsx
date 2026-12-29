@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { IpLocation } from '@/components/common/IpLocation';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/SegmentedTabs';
@@ -61,7 +62,7 @@ function Pager({ t, total, page, pageSize, loading, onChange }: Paging & {
   </div>;
 }
 
-// 管理审计由服务端按折叠状态分页。清理预览绑定当前管理连接，退出设置时再刷新列表。
+// 管理审计由服务端按折叠状态分页，主记录和转发记录各自展示对应 IP 的归属组织。清理预览绑定当前管理连接，退出设置时再刷新列表。
 export function SecurityCenterPage() {
   const { i18n } = useTranslation();
   const t = (zh: string, en: string) => i18n.language.startsWith('zh') ? zh : en;
@@ -501,7 +502,9 @@ export function SecurityCenterPage() {
       {data.Bridge && bans && <div className={s.scroll}><table>
         <thead><tr><th>IP</th><th>{t('归属地', 'Region')}</th><th>Jail</th><th>{t('最近封禁原因', 'Last ban reason')}</th><th>{t('到期时间（宿主机）', 'Expires (host time)')}</th><th>{t('操作', 'Actions')}</th></tr></thead>
         <tbody>{bans.Bans.map(b => <tr key={b.IP + b.Jail}>
-          <td>{b.IP}</td><td>{b.Region || '—'}</td><td>{b.Jail}</td>
+          <td>{b.IP}</td>
+          <td><IpLocation region={b.Region} isp={b.ISP} asOrg={b.ASOrg} /></td>
+          <td>{b.Jail}</td>
           <td className={s.reason}>{b.Reason || '—'}</td><td>{b.Jail === 'permanent' ? t('永久', 'Permanent') : b.Until || '—'}</td>
           <td><Button size="xs" variant="secondary" disabled={!live} onClick={() => void unban(b.IP)}>{t('解禁', 'Unban')}</Button></td>
         </tr>)}</tbody>
@@ -539,12 +542,13 @@ export function SecurityCenterPage() {
             <td>{new Date(e.At * 1000).toLocaleString()}</td>
             <td>{upstream ? <details className={s.forward}>
               <summary>{e.Source} + {upstream.Source} · {t('疑似转发', 'Possible forward')}</summary>
-              <small>{upstream.Source} · {upstream.IP} · {upstream.Region || '—'} {upstream.ISP} · {upstream.Status}</small>
+              <small>{upstream.Source} · {upstream.IP} · {upstream.Status}</small>
+              <IpLocation region={upstream.Region} isp={upstream.ISP} asOrg={upstream.ASOrg} />
             </details> : e.Source}</td>
             <td>{e.IP || '—'}{e.Peer && <div><small>
               {e.Source === 'System' ? t('操作对端 ', 'Operator peer ') : t('代理对端 ', 'Proxy peer ')}{e.Peer}
             </small></div>}</td>
-            <td>{e.Region || '—'} {e.ISP && <span className={s.badge}>{e.ISP}</span>}</td>
+            <td>{e.IP ? <IpLocation region={e.Region} isp={e.ISP} asOrg={e.ASOrg} /> : '—'}</td>
             {tab === 'audit' && <td>
               {e.Operation ? operations[e.Operation]?.label ?? '—' : '—'}
               {target && <small className={s.auditTarget} title={target}>{target}</small>}
