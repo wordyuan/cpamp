@@ -69,6 +69,8 @@ import {
   resolveUsageApiKeyLabel,
   UNAVAILABLE_COST_DISPLAY,
   USAGE_ANALYTICS_TABS,
+  USAGE_RANK_ROW_LIMIT,
+  clientIPLocation,
   USAGE_HEATMAP_METRICS,
   USAGE_HEATMAP_SCALE_MODES,
   USAGE_METRICS,
@@ -2719,7 +2721,7 @@ function UsageAnalyticsPageInner() {
     { value: 'miss', label: t('usage_analytics.cache_status_miss') },
   ];
   const noData = !usage.loading && !usage.error && !hasUsageData(usage.summary, usage.timeline);
-  const rankRowLimit = 8;
+  const rankRowLimit = USAGE_RANK_ROW_LIMIT;
   const credentialRankRowLimit = 10;
   const apiKeyRankContext =
     usage.apiKeyRows.length > rankRowLimit
@@ -2732,7 +2734,11 @@ function UsageAnalyticsPageInner() {
         });
   const visibleModelRows = showAllModels ? usage.modelRows : usage.modelRows.slice(0, rankRowLimit);
   const visibleApiKeyRows = usage.apiKeyRows.slice(0, rankRowLimit);
-  const visibleClientIPRows = usage.clientIPRows.slice(0, rankRowLimit);
+  // 按原 IP 关联归属地，筛选改变排序后仍能准确对应当前行。
+  const visibleClientIPRows = usage.clientIPRows.slice(0, rankRowLimit).map((row) => {
+    const location = row.clientIp && usage.clientIPLocations?.[row.clientIp];
+    return location ? { ...row, ...clientIPLocation(location) } : row;
+  });
   const clientIPRankContext =
     usage.clientIPRows.length > rankRowLimit
       ? t('usage_analytics.client_ip_rank_context_top', {
@@ -3970,7 +3976,7 @@ function DrilldownPreviewPanel({ rows, locale }: { rows: UsageDrilldownEvent[]; 
   );
 }
 
-// 客户端 IP 排行在地名旁保留运营商标签，归属组织有值时另起一行。
+// 客户端 IP 排行在地名旁保留运营商标签，所属组织和归属机构有值时分别展示。
 function RankTable({
   rows,
   type,
@@ -4075,7 +4081,8 @@ function RankTable({
                 </td>
                 {type === 'clientIP' ? (
                   <td className={styles.ipRegion}>
-                    <IpLocation region={row.region} isp={row.isp} asOrg={row.asOrg} />
+                    <IpLocation region={row.region} isp={row.isp} asOrg={row.asOrg} company={row.company}
+                      asn={row.asn} displayStyle={row.displayStyle} wrap={row.wrap} />
                   </td>
                 ) : null}
                 <td>{compactNumber(row.requestCount)}</td>

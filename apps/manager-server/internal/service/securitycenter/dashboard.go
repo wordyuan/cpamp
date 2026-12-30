@@ -13,12 +13,20 @@ import (
 	"time"
 )
 
+// 安全中心沿用大写 JSON 字段，排行和事件共享相同的单 IP 展示信息。
+type ipLocation struct {
+	Region, ISP    string
+	ASOrg, Company string `json:",omitempty"`
+	ASN, Style     string `json:",omitempty"`
+	Wrap           bool   `json:",omitempty"`
+}
+
 type Item struct {
-	Label, Region, ISP string
-	ASOrg              string `json:",omitempty"`
-	N, Last, High      int64
-	Eligible           bool `json:",omitempty"`
-	cityRegion         string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
+	ipLocation
+	Label         string
+	N, Last, High int64
+	Eligible      bool   `json:",omitempty"`
+	cityRegion    string // 仅用于前 50 个 IP 的地区汇总，不随 IP 行返回。
 }
 
 // SettingsSnapshot 让设置页在统计查询失败时仍可读取配置并关闭采集。
@@ -200,7 +208,7 @@ func (d Dashboard) eventFilter(q url.Values) (string, []any) {
 	return where, args
 }
 
-// IP 行显示区县和归属组织，地区汇总只使用同一次查询的城市名。数量相同时按最近出现时间和地址排序。
+// IP 行显示区县、所属组织和归属机构，地区汇总只使用同一次查询的城市名。数量相同时按最近出现时间和地址排序。
 func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, offset int) ([]Item, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT ip,count(*),max(at),sum(risk) FROM events WHERE `+filter+
 		" GROUP BY ip ORDER BY 2 DESC,3 DESC,ip ASC LIMIT ? OFFSET ?", append(args, size, offset)...)
@@ -215,9 +223,8 @@ func (s *Service) rankIPs(ctx context.Context, filter string, args []any, size, 
 			return nil, err
 		}
 		if s.regions != nil {
-			r := s.regions.Lookup(it.Label)
-			it.Region, it.ISP, it.ASOrg = r.DisplayRegion(), r.ISP, r.ASOrg
-			it.cityRegion = r.Region
+			loc, city := s.regions.Locate(it.Label)
+			it.ipLocation, it.cityRegion = ipLocation(loc), city
 		}
 		items = append(items, it)
 	}
@@ -266,7 +273,7 @@ func auditForwards(ctx context.Context, tx *sql.Tx, where string, args []any, so
 	return pairs, rows.Err()
 }
 
-// 分页行和折叠的 CPA 详情读取同一快照，按各自 IP 查询归属组织。仅管理审计页读取对象和详情。
+// 分页行和折叠的 CPA 详情读取同一快照，按各自 IP 查询所属组织和归属机构。仅管理审计页读取对象和详情。
 func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, tab, where string, args ...any) ([]Event, error) {
 	fields := "'',''"
 	if tab == "audit" {
@@ -292,8 +299,8 @@ func (s *Service) eventRows(ctx context.Context, tx *sql.Tx, cfg *Config, tab, w
 		ip, _ := netip.ParseAddr(e.IP)
 		e.Eligible = cfg.eligible(ip)
 		if s.regions != nil && e.IP != "" {
-			r := s.regions.Lookup(e.IP)
-			e.Region, e.ISP, e.ASOrg = r.DisplayRegion(), r.ISP, r.ASOrg
+			loc, _ := s.regions.Locate(e.IP)
+			e.ipLocation = ipLocation(loc)
 		}
 		events = append(events, e)
 	}

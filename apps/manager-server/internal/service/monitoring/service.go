@@ -181,6 +181,9 @@ type Include struct {
 	EventsPage         *EventsPage       `json:"events_page"`
 	DrilldownPreview   *DrilldownPreview `json:"drilldown_preview"`
 	Granularity        string            `json:"granularity"`
+
+	// 省略或为零时保留原有的全量定位行为。
+	ClientIPLocationLimit int `json:"client_ip_location_limit,omitempty"`
 }
 
 type ClientIPPage struct {
@@ -234,6 +237,9 @@ type Response struct {
 	RecentFailures     []RecentFailure           `json:"recent_failures,omitempty"`
 	Events             *EventsResponse           `json:"events,omitempty"`
 	DrilldownPreview   *EventsResponse           `json:"drilldown_preview,omitempty"`
+
+	// 标记客户端需要按可见 IP 补查归属地，避免将未查询的行当成未知归属地。
+	ClientIPLocationsDeferred bool `json:"client_ip_locations_deferred,omitempty"`
 }
 
 type AnalyticsCoverage struct {
@@ -770,9 +776,8 @@ type AccountModelStatRow struct {
 }
 
 type ClientIPStatRow struct {
-	Region              string                `json:"region,omitempty"`
-	ISP                 string                `json:"isp,omitempty"`
-	ASOrg               string                `json:"as_org,omitempty"`
+	// 延迟定位时不为每条统计分配整组展示字段。
+	*ipregion.Location
 	ClientIP            string                `json:"client_ip"`
 	Calls               int64                 `json:"calls"`
 	SuccessCalls        int64                 `json:"success_calls"`
@@ -1603,7 +1608,7 @@ func (s *Service) analytics(ctx context.Context, req Request) (Response, error) 
 		response.APIKeyStats = buildAPIKeyStats(apiKeyStats, prices)
 	}
 	if req.Include.ClientIPStats {
-		response.ClientIPStats = s.buildClientIPStats(clientIPStats, prices)
+		response.ClientIPStats, response.ClientIPLocationsDeferred = s.buildClientIPStats(clientIPStats, prices, req.Include.ClientIPLocationLimit)
 	}
 	filterOptionsDerived := false
 	if req.Include.FilterSelectors {
@@ -4169,8 +4174,9 @@ type clientIPStatAccumulator struct {
 	latencySamples int64
 }
 
-// 先合并同一 IP 的模型和计费分组，每个地址只查询一次，分别返回区县级归属地、运营商和归属组织。
-func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice) []ClientIPStatRow {
+// 合并同一 IP 的模型和计费分组后再判断是否延迟定位。超出可见行数时由前端排序、筛选后按需查库。
+// 未传上限的调用方保留全量归属地，所有模式均返回完整统计。
+func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice, locationLimit int) ([]ClientIPStatRow, bool) {
 	grouped := map[string]*clientIPStatAccumulator{}
 	for _, stat := range stats {
 		entry := grouped[stat.ClientIP]
@@ -4215,10 +4221,13 @@ func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map
 		addAccountModelStat(entry.models, stat.Model, stat.BillingModel, stat.Calls, stat.SuccessCalls, stat.FailureCalls, stat.InputTokens, stat.OutputTokens, stat.CachedTokens, stat.CacheReadTokens, stat.CacheCreationTokens, stat.TotalTokens, cost, stat.LastSeenMS)
 	}
 
+	deferred := locationLimit > 0 && len(grouped) > locationLimit
 	result := make([]ClientIPStatRow, 0, len(grouped))
 	for _, entry := range grouped {
-		location := s.IPRegions.Lookup(entry.row.ClientIP)
-		entry.row.Region, entry.row.ISP, entry.row.ASOrg = location.DisplayRegion(), location.ISP, location.ASOrg
+		if !deferred {
+			location, _ := s.IPRegions.Locate(entry.row.ClientIP)
+			entry.row.Location = &location
+		}
 		entry.row.SuccessRate = ratio(entry.row.SuccessCalls, entry.row.Calls)
 		entry.row.Models = sortedAccountModelStats(entry.models)
 		if entry.latencySamples > 0 {
@@ -4232,7 +4241,7 @@ func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map
 			(result[i].LastSeenMS == result[j].LastSeenMS && result[i].Calls > result[j].Calls) ||
 			(result[i].LastSeenMS == result[j].LastSeenMS && result[i].Calls == result[j].Calls && result[i].Cost > result[j].Cost)
 	})
-	return result
+	return result, deferred
 }
 
 func fillChannelShareSnapshots(row *ChannelShareRow, stat store.ChannelModelStat) {

@@ -7,7 +7,8 @@ import { buildMonitoringAuthMetaMap } from '@/features/monitoring/model/authMeta
 import { readString } from '@/features/monitoring/model/base';
 import type { MonitoringChannelMeta } from '@/features/monitoring/model/types';
 import { loadMonitoringMetaPayload } from '@/features/monitoring/services/monitoringMetaService';
-import { useConfigStore } from '@/stores';
+import { monitoringAnalyticsApi, type ClientIPLocation } from '@/services/api/usageService';
+import { useAuthStore, useConfigStore } from '@/stores';
 import type { AuthFileItem } from '@/types/authFile';
 import type { CredentialInfo } from '@/types/sourceInfo';
 import { buildSourceInfoMap } from '@/utils/sourceResolver';
@@ -40,6 +41,7 @@ import {
   getUsageRangeBounds,
   resolveUsageGranularity,
   USAGE_ANALYTICS_DEFAULT_FILTERS,
+  USAGE_RANK_ROW_LIMIT,
   type UsageMatrixDimension,
   type UsageMatrixMetricKey,
   type UsageTrendMetricKey,
@@ -384,6 +386,37 @@ export function useUsageAnalytics() {
       resolvedGranularity,
     ]
   );
+  // 仅当后端延迟定位时补查可见行。按地址列表去重请求，搜索切换或刷新后丢弃旧响应。
+  const managementKey = useAuthStore((state) => state.managementKey);
+  const visibleIPs = activeTabState === 'clientIPs' && analyticsData?.client_ip_locations_deferred
+    ? adapted.clientIPRows.slice(0, USAGE_RANK_ROW_LIMIT).map((row) => row.clientIp).filter(Boolean)
+    : [];
+  const locationDelay = clientIpKeyword.trim() ? 100 : 0;
+  const batch = visibleIPs.length ? JSON.stringify(visibleIPs) : '';
+  const [clientIPLocations, setClientIPLocations] = useState<Record<string, ClientIPLocation>>();
+  const [locationError, setLocationError] = useState('');
+  useEffect(() => {
+    setClientIPLocations(undefined);
+    setLocationError('');
+    if (!batch || !analytics.enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await monitoringAnalyticsApi.getClientIPLocations(
+          analytics.serviceBase, managementKey, JSON.parse(batch), signal
+        );
+        if (!signal.aborted) setClientIPLocations(result);
+      } catch (error) {
+        if (!signal.aborted) setLocationError(error instanceof Error ? error.message : String(error));
+      }
+    }, locationDelay);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [analytics.enabled, analytics.lastRefreshedAt, analytics.serviceBase, batch, locationDelay, managementKey]);
+
   const apiKeyTrendRows = useMemo(
     () => adapted.apiKeyRows.filter((row) => Boolean(getSelectableApiKeyHash(row.apiKeyHash))),
     [adapted.apiKeyRows]
@@ -814,7 +847,7 @@ export function useUsageAnalytics() {
     bounds,
     resolvedGranularity,
     loading: analytics.loading,
-    error: analytics.error || monitoringMetaError,
+    error: analytics.error || monitoringMetaError || locationError,
     enabled: analytics.enabled,
     serviceBase: analytics.serviceBase,
     apiKeyDisplayMap,
@@ -830,6 +863,7 @@ export function useUsageAnalytics() {
     modelRows: adapted.modelRows,
     apiKeyRows: adapted.apiKeyRows,
     clientIPRows: adapted.clientIPRows,
+    clientIPLocations,
     clientIpKeyword,
     setClientIpKeyword,
     credentialRows: adapted.credentialRows,

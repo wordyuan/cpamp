@@ -115,7 +115,7 @@ func openSingle(path string, i int, layout Layout) (*Resolver, error) {
 		if raw == "" {
 			continue
 		}
-		// 五至七段只按列数推荐预设，用户仍可根据样本改用自定义映射。
+		// 五至八段只按列数推荐预设，用户仍可根据样本改用自定义映射。
 		count := strings.Count(raw, "|") + 1
 		r.sample = raw
 		if count >= 2 && layout.Format == "" {
@@ -126,6 +126,8 @@ func openSingle(path string, i int, layout Layout) (*Resolver, error) {
 				r.layout.Format = extended
 			case 7:
 				r.layout.Format = asn7
+			case 8:
+				r.layout.Format = asn8
 			default:
 				r.layout.Format = "mapped"
 			}

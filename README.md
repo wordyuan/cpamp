@@ -40,12 +40,14 @@ docker compose up -d --pull always --no-build --no-deps cpa-manager-plus
 
 ### Client IP location
 
-Usage Analytics and Security Center share local [ip2region](https://github.com/lionsoul2014/ip2region) data. Individual IPs show the location down to the district, with an ISP badge and the AS organization on a separate line when available. Regional rankings group IPs by city. Lookups never send IPs to third parties or modify stored events. The location and ISP may refer to a proxy exit.
+Usage Analytics and Security Center share local [ip2region](https://github.com/lionsoul2014/ip2region) data. By default, the first line shows the location through the district and the second shows the ISP and AS organization. Hover or tap truncated text to read it in full. For rankings with more than eight IPs, Usage Analytics looks up only visible rows. Search still covers all IPs. Regional rankings group IPs by city. Lookups never send IPs to third parties or modify stored events. The location and ISP may refer to a proxy exit.
 
 <details>
 <summary>Official updates, custom XDB field mapping and storage</summary>
 
-Open **IP databases** from the sidebar or client IP ranking. Configure IPv4 and IPv6 separately.
+Open **IP databases** from the sidebar or client IP ranking. Under **IP location display**, choose geographic and network fields, a separator, layout, duplicate handling and truncation. The preview starts with sample data. Run a test lookup at the top of the page to preview that IP. When you map fields for the same file, the column list also shows values from the lookup. Saving applies the settings to both IP versions for all panel users. Preferences are stored in `ipregion/display.json` under the data directory. Test lookups and city rankings are unchanged.
+
+Configure data sources and field mapping separately for IPv4 and IPv6.
 
 - **Official** uses an installed snapshot and falls back to the bundled files if the snapshot is missing or invalid. **Check IP database** contacts the official GitHub repository on demand. **Update now** downloads only changed files. Keep the page open while the server verifies file sizes, Git object IDs and test lookups. Failed updates preserve the previous files. Active custom databases remain in use.
 - **Custom** accepts one XDB file per upload, up to 512 MiB. Check the reverse proxy upload limit. Compare Official and Custom using the same public IP. When replacing a custom file, compare **Active** and **Pending** results. Review the raw fields and select **Save and apply**. No restart is required. Failed validation keeps the previous database active. Only inactive files can be deleted.
@@ -58,8 +60,9 @@ The progress bar shows bytes sent by the browser, the percentage sent and upload
 | Legacy · 5 fields | Country, region, province, city, ISP |
 | Extended · 6 fields | Country, province, city, district, town, ISP |
 | ASN · 7 fields | Country, province, city, district, ISP, ASN, AS organization |
+| ASN · 8 fields | Country, province, city, district, ISP, ASN, AS organization, company |
 
-The preview defaults to Standard for five fields, Extended for six and ASN for seven. For other field counts or orders, choose **Custom mapping**. Number columns from 1, counting empty fields. Select at least one column and use each column only once. Test lookups can also show the town, two-letter country code, ASN, AS organization, currency, longitude and latitude.
+The preview defaults to Standard for five fields, Extended for six and the corresponding ASN preset for seven or eight. For other field counts or orders, choose **Custom mapping**. Number columns from 1, counting empty fields. Select at least one column and use each column only once. Test lookups can also show the town, two-letter country code, ASN, AS organization, company, currency, longitude and latitude.
 
 For `中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通`, map country to 1, province to 3, city to 4, district to 5, town to 6, longitude to 7, latitude to 8 and ISP to 9. Skip column 2 and leave country code and ASN unmapped.
 

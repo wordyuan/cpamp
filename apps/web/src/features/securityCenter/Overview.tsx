@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { IpLocation } from '@/components/common/IpLocation';
 import { Button } from '@/components/ui/Button';
 import { IconBan, IconChevronLeft, IconChevronRight, IconGlobe, IconKey, IconShield, IconTriangleAlert } from '@/components/ui/icons';
-import { labels, type BanSummary, type Dashboard, type Item, type Translate } from './security';
+import { labels, locationProps, type BanSummary, type Dashboard, type Item, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 interface Props {
@@ -44,7 +44,7 @@ function Rank({ title, items, t, names }: {
   </section>;
 }
 
-// 按服务端窗口补齐趋势空桶。归属组织只随单个 IP 展示，地区排行继续按城市汇总。
+// 按服务端窗口补齐趋势空桶。所属组织和归属机构只随单个 IP 展示，地区排行继续按城市汇总。
 export function Overview({ data, bans, t, inspect, pager, banAction }: Props) {
   const names = labels(t);
   const bars = Array<number>(data.Step === 3600 ? 24 : Math.round((data.Now - data.Since) / data.Step)).fill(0);
@@ -102,7 +102,7 @@ export function Overview({ data, bans, t, inspect, pager, banAction }: Props) {
         </tr></thead>
         <tbody>{data.IPs?.map(v => <tr key={v.Label}>
           <td><button className={s.link} onClick={() => inspect(v.Label)}>{v.Label}</button></td>
-          <td><IpLocation region={v.Region} isp={v.ISP} asOrg={v.ASOrg} /></td>
+          <td><IpLocation {...locationProps(v)} /></td>
           <td>{v.N}</td><td className={v.High ? s.risk : ''}>{v.High}</td>
           <td>{new Date(v.Last * 1000).toLocaleString()}</td>
           <td>{!blocked ? '—' : blocked.has(v.Label) ? t('已封禁', 'Banned') : t('未封禁', 'Not banned')}</td>

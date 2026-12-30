@@ -211,6 +211,41 @@ func TestASNDatabase(t *testing.T) {
 	}
 }
 
+// 八段预设保留空区县和两个独立的组织字段，自定义映射可以互换两列。
+func TestASN8Database(t *testing.T) {
+	ctx := context.Background()
+	m := NewManager("", t.TempDir())
+	defer m.Close()
+	const raw = "中国|广东省|深圳市||电信|AS4134|Network|Company"
+	status, err := m.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Upload(ctx, "ipv4", status[0].Revision, "asn8.xdb", bytes.NewReader(fixtureXDB(xdb.IPv4, raw))); err != nil {
+		t.Fatal(err)
+	}
+	status, err = m.Status()
+	if err != nil || status[0].Custom == nil || status[0].Custom.Format != asn8 {
+		t.Fatalf("unexpected preset: %+v %v", status[0], err)
+	}
+	if err := m.Select(ctx, "ipv4", status[0].Revision, "custom", Layout{Format: asn8}); err != nil {
+		t.Fatal(err)
+	}
+	r := m.Lookup("8.8.8.8")
+	loc, _ := m.Locate("8.8.8.8")
+	want := Location{Region: "中国 · 广东省 · 深圳市", ISP: "电信", ASOrg: "Network"}
+	if loc != want || r.Company != "Company" || r.ASN != "AS4134" || r.Detail != r.Region {
+		t.Fatalf("active: %+v", r)
+	}
+	layout := Layout{Format: "mapped", Mapping: map[string]int{"company": 7, "as_org": 8}}
+	if got := layout.parse(raw); got.ASOrg != "Company" || got.Company != "Network" {
+		t.Fatalf("mapped: %+v", got)
+	}
+	if (Layout{Format: asn7}).valid(8) || (Layout{Format: asn8}).valid(7) {
+		t.Fatal("preset must match column count")
+	}
+}
+
 // 多段库先看原始值再指定列，替换文件和修改映射都不应影响当前查询。
 func TestMappedDatabase(t *testing.T) {
 	ctx, data := context.Background(), t.TempDir()

@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { IpLocation } from '@/components/common/IpLocation';
 import { Drawer } from '@/components/ui/Drawer';
-import { labels, operationDetails, type SecurityEvent, type Translate } from './security';
+import { labels, locationProps, operationDetails, type SecurityEvent, type Translate } from './security';
 import s from './SecurityCenter.module.scss';
 
 // 旧记录和未提供提示的浏览器按原始 UA 识别。Windows NT 10.0 无法区分 Windows 10 和 11。
@@ -41,7 +41,7 @@ function browserFromUA(ua: string) {
   }
 }
 
-// 疑似转发的两端分别展示各自的归属组织和采集信息，原始 UA 默认折叠供核对。
+// 疑似转发的两端分别展示各自的所属组织、归属机构及采集信息，原始 UA 默认折叠供核对。
 export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onClose: () => void; t: Translate }) {
   const operations = operationDetails(t);
   const kinds = labels(t);
@@ -63,7 +63,7 @@ export function AuditDetails({ event, onClose, t }: { event: SecurityEvent; onCl
           [t('耗时', 'Duration'), a?.Duration],
           ['IP', e.IP],
           [t('代理对端', 'Proxy peer'), e.Peer],
-          [t('归属地', 'Region'), e.IP && <IpLocation region={e.Region} isp={e.ISP} asOrg={e.ASOrg} />],
+          [t('归属地', 'Region'), e.IP && <IpLocation {...locationProps(e)} />],
           [t('操作系统', 'Operating system'), system],
           [t('客户端', 'Client'), client],
           [t('设备类型', 'Device type'), device],

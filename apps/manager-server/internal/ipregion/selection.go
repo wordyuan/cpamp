@@ -220,8 +220,8 @@ func (m *Manager) DeleteCustom(ctx context.Context, family, revision string) err
 	return m.save(ctx, i, next, m.override[i])
 }
 
-// 调用方持有操作锁。先原子替换配置，再短暂持写锁交换查询器，最后释放旧文件。
-func (m *Manager) save(ctx context.Context, i int, next selection, r *Resolver) error {
+// 写入临时文件并同步，原子替换成功后调用方才能发布内存中的新配置。
+func (m *Manager) writeConfig(ctx context.Context, name string, value any) error {
 	if err := os.MkdirAll(m.root, 0700); err != nil {
 		return err
 	}
@@ -230,14 +230,22 @@ func (m *Manager) save(ctx context.Context, i int, next selection, r *Resolver) 
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	err = json.NewEncoder(tmp).Encode(next)
+	err = json.NewEncoder(tmp).Encode(value)
 	if err == nil {
 		err = tmp.Sync()
 	}
 	if err = errors.Join(err, tmp.Close(), ctx.Err()); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), filepath.Join(m.root, families[i]+".json")); err != nil {
+	if err := os.Rename(tmp.Name(), filepath.Join(m.root, name)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// 调用方持有操作锁。先原子替换配置，再短暂持写锁交换查询器，最后释放旧文件。
+func (m *Manager) save(ctx context.Context, i int, next selection, r *Resolver) error {
+	if err := m.writeConfig(ctx, families[i]+".json", next); err != nil {
 		return err
 	}
 	previous := m.choices[i]

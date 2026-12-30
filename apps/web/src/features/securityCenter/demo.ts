@@ -17,7 +17,7 @@ export function demoLookup(ips: string[]): BanSummary {
   return { Unique: banned.length, Matches: ips.filter(ip => banned.some(row => row.IP === ip)) };
 }
 
-// 列表和清理预览共用演示记录，按 IP 提供可选归属组织，只有 CPAMP 的管理审计附带客户端提示。
+// 列表和清理预览共用演示记录，按 IP 提供可选组织信息，只有 CPAMP 的管理审计附带客户端提示。
 function demoEvents(now: number): SecurityEvent[] {
   const events: SecurityEvent[] = Array.from({ length: 320 }, (_, i) => {
     const [Kind, Status, Path, Method, Operation] = ([
@@ -80,7 +80,7 @@ export function demoHistoryCount(scope: HistoryScope) {
   }).length;
 }
 
-// 同一 IP 在排行与事件明细中展示相同的归属组织，地区汇总只使用地名。
+// 同一 IP 在排行与事件明细中展示相同的组织信息，地区汇总只使用地名。
 export function demoBoard(q: Query): Board {
   const now = Math.floor(Date.now() / 1000);
   const Step = q.days === 1 ? 3600 : 86400;
@@ -95,7 +95,7 @@ export function demoBoard(q: Query): Board {
     const result = new Map<string, Item>();
     for (const e of suspicious) {
       const Label = label(e);
-      const item = result.get(Label) ?? { Label, N: 0, High: 0, Last: e.At, Region: e.Region, ISP: e.ISP, ASOrg: e.ASOrg };
+      const item = result.get(Label) ?? { Label, N: 0, High: 0, Last: e.At, Region: e.Region, ISP: e.ISP, ASOrg: e.ASOrg, Company: e.Company };
       item.N++;
       if (e.Risk) item.High++;
       result.set(Label, item);

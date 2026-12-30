@@ -1,4 +1,5 @@
 import type {
+  ClientIPLocation,
   MonitoringAnalyticsAnomalyPoint,
   MonitoringAnalyticsApiKeyStatRow,
   MonitoringAnalyticsApiKeyTimelinePoint,
@@ -189,6 +190,10 @@ export type UsageRankRow = {
   region?: string;
   isp?: string;
   asOrg?: string;
+  company?: string;
+  asn?: string;
+  displayStyle?: ClientIPLocation['style'];
+  wrap?: boolean;
   provider?: string;
   authFile?: string;
   authIndex?: string;
@@ -486,6 +491,8 @@ export type UsageAnomalyAnalysis = {
   >;
   causeKeys: string[];
 };
+
+export const USAGE_RANK_ROW_LIMIT = 8;
 
 export const USAGE_ANALYTICS_DEFAULT_FILTERS: UsageAnalyticsFiltersState = {
   timeRange: '24h',
@@ -847,6 +854,7 @@ export const buildUsageAnalyticsInclude = (
       break;
     case 'clientIPs':
       include.client_ip_stats = true;
+      include.client_ip_location_limit = USAGE_RANK_ROW_LIMIT;
       break;
     case 'credentials':
       include.credential_stats = true;
@@ -1661,7 +1669,18 @@ export const buildApiKeyRows = (
     );
 };
 
-// 归属地、运营商和归属组织仅用于展示，筛选和明细跳转始终使用原 IP。
+// 首次返回和按需补查的归属地使用相同的字段映射。
+export const clientIPLocation = (location: ClientIPLocation) => ({
+  region: location.region,
+  isp: location.isp,
+  asOrg: location.as_org,
+  company: location.company,
+  asn: location.asn,
+  displayStyle: location.style,
+  wrap: location.wrap,
+});
+
+// 归属地、运营商及组织信息仅用于展示，筛选和明细跳转始终使用原 IP。
 export const buildClientIPRows = (
   rows: MonitoringAnalyticsClientIPStatRow[] = [],
   summary?: UsageSummaryMetrics,
@@ -1684,9 +1703,7 @@ export const buildClientIPRows = (
         id: clientIp || '__unknown__',
         label: clientIp,
         clientIp,
-        region: row.region,
-        isp: row.isp,
-        asOrg: row.as_org,
+        ...clientIPLocation(row),
         requestCount: toNumber(row.calls),
         successCount: toNumber(row.success_calls),
         failureCount: toNumber(row.failure_calls),

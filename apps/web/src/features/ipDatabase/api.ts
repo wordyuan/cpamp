@@ -3,14 +3,14 @@ import { normalizeUsageServiceBase } from '@/services/api/usageService';
 
 export type Family = 'ipv4' | 'ipv6';
 export type Source = 'official' | 'custom';
-export type Format = 'standard_5' | 'legacy_5' | 'extended_6' | 'asn_7' | 'mapped';
+export type Format = 'standard_5' | 'legacy_5' | 'extended_6' | 'asn_7' | 'asn_8' | 'mapped';
 export type Target = Source | 'candidate';
 // 映射表单按展示顺序排列，实际列号由预设或已保存的映射决定。
 export const roles = [
   'alpha2_code', 'country', 'province', 'city', 'district', 'township',
-  'isp', 'asn', 'as_org', 'currency', 'longitude', 'latitude',
+  'isp', 'asn', 'as_org', 'company', 'currency', 'longitude', 'latitude',
 ] as const;
-export const extraFields = ['alpha2_code', 'asn', 'as_org', 'currency', 'longitude', 'latitude'] as const;
+export const extraFields = ['alpha2_code', 'asn', 'as_org', 'company', 'currency', 'longitude', 'latitude'] as const;
 export type Mapping = Partial<Record<typeof roles[number], number>>;
 export type Draft = { source: Source; format: Format; mapping?: Mapping };
 
@@ -46,6 +46,21 @@ export interface Preview extends Partial<Record<typeof extraFields[number], stri
   raw: string;
 }
 
+export const placeFields = ['country', 'province', 'city', 'district', 'township'] as const;
+export const networkFields = ['isp', 'asn', 'as_org', 'company'] as const;
+export type DisplaySettings = Record<typeof placeFields[number] | typeof networkFields[number], boolean> & {
+  style: 'compact' | 'single' | 'full';
+  separator: string;
+  deduplicate: boolean;
+  truncate: boolean;
+};
+
+export const defaultDisplay: DisplaySettings = {
+  country: true, province: true, city: true, district: true, township: false,
+  isp: true, asn: false, as_org: true, company: false,
+  style: 'compact', separator: ' · ', deduplicate: true, truncate: true,
+};
+
 export type Change =
   | { action: 'upload'; file: File }
   | ({ action: 'select' } & Draft)
@@ -56,6 +71,13 @@ export function databaseApi(base: string, key: string) {
   const url = normalizeUsageServiceBase(base).replace(/\/+$/, '') + '/usage-service/ipregion/';
   const options = { headers: { Authorization: 'Bearer ' + key }, timeout: 15000 };
   return {
+    // 展示设置独立保存，不提交数据库卡片中尚未应用的字段映射。
+    display: async (signal: AbortSignal) =>
+      (await axios.get<DisplaySettings>(url + 'display', { ...options, signal })).data,
+    saveDisplay: async (previous: DisplaySettings, next: DisplaySettings, signal: AbortSignal) => {
+      const { data } = await axios.post<{ updated: boolean }>(url + 'display', { previous, next }, { ...options, signal });
+      if (!data?.updated) throw new Error('Unconfirmed IP display change');
+    },
     status: async (signal: AbortSignal) => {
       const { data } = await axios.get<DatabaseStatus[]>(url + 'status', { ...options, signal });
       if (!Array.isArray(data) || data.length !== 2 || data[0]?.family !== 'ipv4' || data[1]?.family !== 'ipv6') {

@@ -223,6 +223,7 @@ describe('usage analytics request model', () => {
       summary: true,
       summary_profile: 'compact',
       client_ip_stats: true,
+      client_ip_location_limit: 8,
       granularity: 'day',
     });
     expect(buildUsageAnalyticsInclude('credentials', 'day')).toEqual({
@@ -1183,6 +1184,7 @@ describe('usage analytics adapters', () => {
             region: 'Japan · Tokyo',
             isp: 'WIDE Project',
             as_org: 'Example Network',
+            company: 'Example Ltd',
             calls: 2,
             success_calls: 1,
             failure_calls: 1,
@@ -1208,6 +1210,7 @@ describe('usage analytics adapters', () => {
       region: 'Japan · Tokyo',
       isp: 'WIDE Project',
       asOrg: 'Example Network',
+      company: 'Example Ltd',
       requestCount: 2,
       successCount: 1,
       failureCount: 1,

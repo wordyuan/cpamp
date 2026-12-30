@@ -25,9 +25,7 @@ type Command struct {
 
 type Ban struct {
 	IP, Jail, Until string
-	Region          string `json:",omitempty"`
-	ISP             string `json:",omitempty"`
-	ASOrg           string `json:",omitempty"`
+	ipLocation
 	Reason          string `json:",omitempty"`
 }
 
@@ -92,11 +90,12 @@ func (s *Service) Control(ctx context.Context, cmd Command, peer string) (Result
 		if err == nil && len(out.Bans) > 0 {
 			// 审计库不可用时仍然返回实际名单，保留紧急解禁能力。
 			out.ReasonsUnavailable = s.loadBanReasons(ctx, out.Bans) != nil
-			// 仅在面板查询本页地址的区县、运营商和归属组织，避免让宿主机桥接接触离线库。
+			// 仅在面板查询本页地址的区县、运营商、所属组织和归属机构，避免让宿主机桥接接触离线库。
 			if s.regions != nil {
-				for i, ban := range out.Bans {
-					r := s.regions.Lookup(ban.IP)
-					out.Bans[i].Region, out.Bans[i].ISP, out.Bans[i].ASOrg = r.DisplayRegion(), r.ISP, r.ASOrg
+				for i := range out.Bans {
+					ban := &out.Bans[i]
+					loc, _ := s.regions.Locate(ban.IP)
+					ban.ipLocation = ipLocation(loc)
 				}
 			}
 		}

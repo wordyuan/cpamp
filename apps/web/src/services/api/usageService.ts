@@ -1065,6 +1065,7 @@ export interface MonitoringAnalyticsInclude {
   api_key_timeline?: boolean;
   api_key_stats?: boolean;
   client_ip_stats?: boolean;
+  client_ip_location_limit?: number;
   filter_options?: boolean;
   filter_selectors?: boolean;
   heatmap?: boolean;
@@ -1811,13 +1812,20 @@ export interface MonitoringAnalyticsApiKeyTimelinePoint {
   failure_rate?: number;
 }
 
-export interface MonitoringAnalyticsClientIPStatRow {
-  client_ip: string;
+export interface ClientIPLocation {
+  asn?: string;
+  style?: 'compact' | 'single' | 'full';
+  wrap?: boolean;
   /** 离线地名或局域网标记 local，缺省表示未知。 */
   region?: string;
   /** 离线库提供的运营商，缺省时隐藏标签。 */
   isp?: string;
   as_org?: string;
+  company?: string;
+}
+
+export interface MonitoringAnalyticsClientIPStatRow extends ClientIPLocation {
+  client_ip: string;
   calls: number;
   success_calls: number;
   failure_calls: number;
@@ -2227,6 +2235,7 @@ export interface MonitoringAnalyticsResponse {
   api_key_timeline?: MonitoringAnalyticsApiKeyTimelinePoint[];
   api_key_stats?: MonitoringAnalyticsApiKeyStatRow[];
   client_ip_stats?: MonitoringAnalyticsClientIPStatRow[];
+  client_ip_locations_deferred?: boolean;
   filter_options?: MonitoringAnalyticsFilterOptions;
   task_buckets?: MonitoringAnalyticsTaskBucketRow[];
   recent_failures?: MonitoringAnalyticsRecentFailure[];
@@ -4186,6 +4195,21 @@ export interface IpRegionPlan {
 }
 
 export const monitoringAnalyticsApi = {
+  // 大批量统计只补查当前可见地址，沿用面板鉴权和请求取消机制。
+  getClientIPLocations: async (
+    base: string,
+    managementKey: string | undefined,
+    ips: string[],
+    signal: AbortSignal
+  ): Promise<Record<string, ClientIPLocation>> =>
+    withUsageServiceError(async () => {
+      const response = await axios.post<Record<string, ClientIPLocation>>(
+        buildUrl(base, '/usage-service/ipregion/lookup'),
+        ips,
+        { timeout: USAGE_SERVICE_TIMEOUT_MS, headers: authHeaders(managementKey), signal }
+      );
+      return response.data;
+    }),
   // 检查仅获取库的变更信息，下载由用户确认后单独触发。
   checkIpRegion: async (base: string, key: string, signal: AbortSignal) => {
     const response = await axios.post<IpRegionPlan>(

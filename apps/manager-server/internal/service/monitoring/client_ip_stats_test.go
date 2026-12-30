@@ -186,13 +186,22 @@ func TestClientIPPageTiesAndSearch(t *testing.T) {
 }
 
 func TestClientIPRegionAfterGrouping(t *testing.T) {
-	rows := new(Service).buildClientIPStats([]store.ClientIPModelStat{
+	stats := []store.ClientIPModelStat{
 		{ClientIP: "172.22.0.1", Model: "a", Calls: 1},
 		{ClientIP: "172.22.0.1", Model: "b", Calls: 2},
 		{ClientIP: "", Model: "b", Calls: 1},
-	}, nil)
-	if len(rows) != 2 || rows[0].Region != "local" || rows[0].Calls != 3 || rows[1].Region != "" {
+	}
+	rows, deferred := new(Service).buildClientIPStats(stats, nil, 0)
+	if deferred || len(rows) != 2 || rows[0].Region != "local" || rows[0].Calls != 3 || rows[1].Region != "" {
 		t.Fatalf("unexpected region or totals: %+v", rows)
+	}
+	rows, deferred = new(Service).buildClientIPStats(stats, nil, 2)
+	if deferred || len(rows) != 2 || rows[0].Region != "local" {
+		t.Fatalf("limit must apply after grouping: %+v", rows)
+	}
+	rows, deferred = new(Service).buildClientIPStats(stats, nil, 1)
+	if !deferred || len(rows) != 2 || rows[0].Location != nil || rows[1].Location != nil || rows[0].Calls != 3 {
+		t.Fatalf("expected complete stats without lookups: %+v", rows)
 	}
 }
 

@@ -5,7 +5,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Select } from '@/components/ui/Select';
 import { IconArrowUpFromLine, IconTrash2 } from '@/components/ui/icons';
 import { formatFileSize } from '@/utils/format';
-import { roles, type Change, type DatabaseFile, type DatabaseStatus, type Draft, type Format, type Source } from './api';
+import { roles, type Change, type DatabaseFile, type DatabaseStatus, type Draft, type Format, type Preview, type Source } from './api';
 import { hasCandidate, presets } from './layout';
 import s from './IpDatabasePage.module.scss';
 
@@ -17,6 +17,7 @@ type Props = {
   busy: boolean;
   processing?: Change['action'];
   upload?: UploadProgress;
+  sample?: Pick<Preview, 'ip' | 'raw'>;
   onDraft: (draft: Draft) => void;
   onChange: (change: Change) => void;
 };
@@ -45,7 +46,7 @@ function UploadStatus({ file, loaded, rate, confirmed }: UploadProgress) {
 }
 
 // 生效区始终使用服务端状态。上传进度和按样本段数推荐的格式只用于待应用文件。
-export function DatabaseCard({ status, draft, busy, processing, upload, onDraft, onChange }: Props) {
+export function DatabaseCard({ status, draft, busy, processing, upload, sample, onDraft, onChange }: Props) {
   const { t, i18n } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const [confirm, setConfirm] = useState<Extract<Change, { action: 'upload' | 'delete' }>>();
@@ -56,11 +57,16 @@ export function DatabaseCard({ status, draft, busy, processing, upload, onDraft,
   const pending = draft.source !== status.source || (draft.source === 'custom' && hasCandidate(status, draft));
   const showCustom = draft.source === 'custom';
   const format = showCustom ? draft.format : 'standard_5';
-  const fields = custom?.sample?.split('|') ?? [];
+  // 库样本决定可选格式，测试 IP 只替换列值，异常段数不能改变可配置的列号。
+  const original = custom?.sample?.split('|') ?? [];
+  const tested = sample?.raw.split('|');
+  const useTest = tested?.length === original.length;
+  const fields = useTest ? tested : original;
   const formats: Format[] = [];
   if (fields.length === 5) formats.push('standard_5', 'legacy_5');
   if (fields.length === 6) formats.push('extended_6');
   if (fields.length === 7) formats.push('asn_7');
+  if (fields.length === 8) formats.push('asn_8');
   formats.push('mapped');
   const needsMapping = format === 'mapped' && !Object.keys(draft.mapping ?? {}).length;
 
@@ -106,8 +112,8 @@ export function DatabaseCard({ status, draft, busy, processing, upload, onDraft,
     </div>
     {format !== 'mapped' && <small>{t('ip_database.fields_' + format)}</small>}
     {showCustom && custom?.sample && <div className={s.current}>
-      <small>{t('ip_database.sample', { count: fields.length })}</small>
-      <code>{custom.sample}</code>
+      <small>{t('ip_database.sample', { count: fields.length })}{useTest && ' · ' + sample?.ip}</small>
+      <code>{useTest ? sample?.raw : custom.sample}</code>
     </div>}
     {format === 'mapped' && <>
       <small>{t('ip_database.mapping_hint')}</small>

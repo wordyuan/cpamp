@@ -1,6 +1,10 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
+import { SelectionCheckbox } from '@/components/ui/SelectionCheckbox';
+import { IpLocation } from '@/components/common/IpLocation';
+import { DisplayPanel } from './DisplayPanel';
+import { defaultDisplay } from './api';
 import { Select } from '@/components/ui/Select';
 import { isDemoMode } from '@/features/demo/demoMode';
 import { IpDatabasePage } from './IpDatabasePage';
@@ -24,6 +28,33 @@ const ipv6 = { ...ipv4, family: 'ipv6', revision: 'v6' };
 const staged = { ...ipv4, revision: 'v2', custom };
 const active = { ...staged, revision: 'v3', source: 'custom', active: custom };
 
+it('expands clipped text by touch or keyboard without selecting the table row', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => {
+      view = create(<IpLocation region="北京" isp="联通" asOrg="Long organization" />, {
+        createNodeMock: () => ({ querySelectorAll: () => [{ scrollWidth: 300, clientWidth: 120 }] }),
+      });
+    });
+    const trigger = () => view.root.findByProps({ role: 'button' });
+    expect(trigger().props.title).toBe('北京\n联通\nLong organization');
+    const stopPropagation = vi.fn();
+    await act(async () => trigger().props.onClick({ currentTarget: { focus: vi.fn() }, stopPropagation }));
+    expect(trigger().props['aria-expanded']).toBe(true);
+    expect(stopPropagation).toHaveBeenCalledOnce();
+    await act(async () => trigger().props.onKeyDown({ key: 'Escape', stopPropagation }));
+    expect(trigger().props['aria-expanded']).toBe(false);
+    await act(async () => trigger().props.onKeyDown({ key: 'Enter', stopPropagation, preventDefault: vi.fn() }));
+    expect(trigger().props['aria-expanded']).toBe(true);
+    await act(async () => trigger().props.onBlur());
+    expect(trigger().props['aria-expanded']).toBe(false);
+  } finally {
+    await act(async () => view?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('renders both demo cards and simulates lookup, mapping and replacement without manager requests', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.mocked(isDemoMode).mockReturnValue(true);
@@ -40,7 +71,34 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     expect(cards().map(card => card.props.status.source)).toEqual(['custom', 'official']);
     const query = () => act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
     await query();
-    expect(view.root.findByType('dl').findByType('code').children[0]).toContain('历下区|泉城路街道');
+    expect(cards()[0].props.draft.format).toBe('asn_8');
+    expect(view.root.findByType('dl').findByType('code').children[0]).toContain('历下区|中国联通|AS4837');
+    const panel = view.root.findByType(DisplayPanel);
+    const toggle = panel.findByType('button');
+    await act(async () => toggle.props.onClick());
+    for (const name of ['asn', 'company']) {
+      const check = panel.findAllByType(SelectionCheckbox).find(box => box.props.label === 'ip_database.' + name)!;
+      await act(async () => check.props.onChange(true));
+    }
+    const preview = () => panel.findByType(IpLocation).props;
+    expect(preview()).toMatchObject({
+      region: '中国 · 山东省 · 济南市 · 历下区', asn: 'AS4837', asOrg: 'CHINA UNICOM China169 Backbone',
+      company: '中国联合网络通信有限公司',
+    });
+    const enter = (value: string) => act(async () => view.root.findAllByType('input')[0].props.onChange({ target: { value } }));
+    await enter('203.0.113.26');
+    await query();
+    expect(preview()).toMatchObject({
+      region: '中国 · 广东省 · 深圳市 · 宝安区', asn: 'AS4134', asOrg: 'CHINANET Backbone', company: '中国电信股份有限公司',
+    });
+    await act(async () => cards()[0].findAllByType(Select)[1].props.onChange('mapped'));
+    const company = cards()[0].findAllByType(Select).find(el => el.props.id === 'ipv4-company')!;
+    expect(company.props.options).toContainEqual({ value: '8', label: '8 · 中国电信股份有限公司' });
+    await enter('::ffff:203.0.113.26');
+    await query();
+    expect(preview()).toMatchObject({ asn: 'AS4134', company: '中国电信股份有限公司' });
+    await act(async () => toggle.props.onClick());
+    await enter('203.0.113.26');
     const file = { name: 'example.xdb', size: 4096, arrayBuffer: vi.fn() };
     const input = view.root.findAllByType('input').find(el => el.props.type === 'file')!;
     await act(async () => input.props.onChange({ target: { files: [file] } }));
@@ -51,10 +109,12 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     expect(cards()[0].findAllByType('button').find(b =>
       b.findAllByType('span').some(span => span.children.includes('ip_database.apply')))?.props.disabled).toBe(true);
     await query();
-    expect(view.root.findByType('dl').findByType('code').children[0].toString().split('|')).toHaveLength(10);
+    expect(view.root.findByType('dl').findByType('code').children[0].toString().split('|')).toHaveLength(13);
     const column = (role: string) => cards()[0].findAllByType(Select).find(el => el.props.id === 'ipv4-' + role)!;
     expect(column('region')).toBeUndefined();
-    const mapping = { country: 1, isp: 5, longitude: 6, latitude: 7, asn: 8, alpha2_code: 9, currency: 10 };
+    const mapping = {
+      country: 1, isp: 5, longitude: 6, latitude: 7, asn: 8, alpha2_code: 9, currency: 10, as_org: 11, company: 12, township: 13,
+    };
     for (const [role, index] of Object.entries(mapping)) {
       await act(async () => column(role).props.onChange(String(index)));
     }
@@ -63,12 +123,14 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     expect(column('isp').props.value).toBe('5');
     await query();
     const values = view.root.findAllByType('dd').map(el => el.children[0]);
-    expect(values.slice(1, 8)).toEqual(['中国', '电信', 'CN', 'AS4134', 'CNY', '113.88311', '22.55371']);
+    expect(values.slice(1, 10)).toEqual([
+      '中国 · 新安街道', '中国电信', 'CN', 'AS4134', 'CHINANET Backbone', '中国电信股份有限公司', 'CNY', '113.88311', '22.55371',
+    ]);
     await click('apply');
     expect(cards()[0].props.status.active.name).toBe(file.name);
     expect(cards()[0].props.status.active.mapping).toEqual(mapping);
     await query();
-    expect(view.root.findAllByType('dd').map(el => el.children[0]).slice(1, 8)).toEqual(values.slice(1, 8));
+    expect(view.root.findAllByType('dd').map(el => el.children[0]).slice(1, 10)).toEqual(values.slice(1, 10));
     expect(target().props.value).toBe('custom');
     await act(async () => cards()[0].findAllByType(Select)[0].props.onChange('official'));
     await click('apply');
@@ -78,9 +140,16 @@ it('renders both demo cards and simulates lookup, mapping and replacement withou
     await act(async () => update(1).props.onClick());
     expect(cards()[0].props.status.official.size).toBe(11 * 1024 * 1024);
     expect(cards()[0].props.status.active).toStrictEqual(cards()[0].props.status.official);
-    await act(async () => view.root.findAllByType('input')[0].props.onChange({ target: { value: '2001:db8::1' } }));
+    await enter('2001:db8:42::7');
     await query();
-    expect(view.root.findByType('dl').findByType('code').children[0]).toContain('中国联通|CN');
+    expect(view.root.findByType('dl').findByType('code').children[0]).toBe(
+      'United States|California|San Francisco|Example Network Services|US');
+    await enter('::ffff:192.168.1.1');
+    await query();
+    expect(view.root.findAllByType('dd')[1].children).toContain('ip_database.local');
+    await enter('bad-ip');
+    await query();
+    expect(view.root.findByProps({ role: 'alert' }).children).toContain('ip_database.error_input');
     expect(file.arrayBuffer).not.toHaveBeenCalled();
     expect(axios.get).not.toHaveBeenCalled();
     expect(axios.post).not.toHaveBeenCalled();
@@ -110,6 +179,106 @@ describe('IP database management', () => {
     await act(async () => view.unmount());
     vi.unstubAllGlobals();
     vi.resetAllMocks();
+  });
+
+  it('previews global field, layout and separator changes before saving the original snapshot', async () => {
+    const panel = () => view.root.findByType(DisplayPanel);
+    get.mockResolvedValueOnce({ data: defaultDisplay });
+    await act(async () => panel().findByType('button').props.onClick());
+    const preview = () => panel().findByType(IpLocation).props;
+    const check = (name: string) => panel().findAllByType(SelectionCheckbox)
+      .find(box => box.props.label === 'ip_database.' + name)!;
+    expect(preview()).toMatchObject({ region: '中国 · 北京市 · 海淀区', displayStyle: 'compact', wrap: false });
+    await act(async () => check('company').props.onChange(true));
+    await act(async () => check('country').props.onChange(false));
+    await act(async () => panel().findAllByType(Select)[0].props.onChange('single'));
+    await act(async () => panel().findAllByType(Select)[1].props.onChange('1'));
+    expect(preview()).toMatchObject({ region: '北京市 / 海淀区', displayStyle: 'single', company: 'China Unicom' });
+    expect(post).not.toHaveBeenCalled();
+    const button = (name: string) => panel().findAllByType('button')
+      .find(item => item.findAllByType('span').some(span => span.children.includes('ip_database.' + name)))!;
+    await act(async () => button('apply').props.onClick());
+    expect(post.mock.calls[0]).toMatchObject(['/test/usage-service/ipregion/display', {
+      previous: defaultDisplay,
+      next: { ...defaultDisplay, company: true, country: false, style: 'single', separator: ' / ' },
+    }, { headers: { Authorization: 'Bearer panel-key' } }]);
+    expect(button('apply').props.disabled).toBe(true);
+    await act(async () => button('display_reset').props.onClick());
+    expect(preview().region).toBe('中国 · 北京市 · 海淀区');
+    for (const field of ['country', 'province', 'city', 'district', 'isp', 'as_org']) {
+      await act(async () => check(field).props.onChange(false));
+    }
+    expect(button('apply').props.disabled).toBe(true);
+    expect(panel().findByProps({ role: 'alert' }).children).toContain('ip_database.display_empty');
+  });
+
+  it('shares one top-level test with the mapping columns and the live display draft', async () => {
+    const file = { ...custom, format: 'asn_8', sample: '中国|广东省|深圳市|南山区|电信|AS4134|Network|Company' };
+    get.mockResolvedValueOnce({ data: [{ ...staged, custom: file }, ipv6] });
+    await upload();
+    const panel = view.root.findByType(DisplayPanel);
+    get.mockResolvedValueOnce({ data: defaultDisplay });
+    await act(async () => panel.findByType('button').props.onClick());
+    const input = view.root.findAllByType('input')[0];
+    const card = view.root.findAllByType(DatabaseCard)[0];
+    const column = (name: string) => card.findAllByType(Select).find(el => el.props.id === 'ipv4-' + name)!;
+    const check = (name: string, value: boolean) => act(async () => panel.findAllByType(SelectionCheckbox)
+      .find(box => box.props.label === 'ip_database.' + name)!.props.onChange(value));
+    const preview = () => panel.findByType(IpLocation).props;
+    const raw = '中国|上海市|上海市|0|Example|AS123|EXAMPLE|上海公司';
+    get.mockClear();
+    post.mockClear();
+    await act(async () => input.props.onChange({ target: { value: '8.8.8.8' } }));
+    expect(get).not.toHaveBeenCalled();
+    get.mockResolvedValueOnce({ data: { ip: '8.8.8.8', family: 'ipv4', source: 'custom', raw } });
+    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+    expect(preview()).toMatchObject({ region: '中国 · 上海市', isp: 'Example', asOrg: undefined });
+    await act(async () => column('format').props.onChange('mapped'));
+    expect(card.findByType('code').children).toContain(raw);
+    expect(column('company').props.options).toContainEqual({ value: '8', label: '8 · 上海公司' });
+    await check('company', true);
+    await check('display_deduplicate', false);
+    expect(preview()).toMatchObject({ region: '中国 · 上海市 · 上海市', asOrg: 'EXAMPLE', company: '上海公司' });
+    await act(async () => column('as_org').props.onChange(''));
+    await act(async () => column('company').props.onChange('7'));
+    expect(preview()).toMatchObject({ company: 'EXAMPLE', asOrg: undefined });
+    expect(card.findByType('code').children).toContain(raw);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
+    const saved = { ...file, format: 'mapped', mapping: card.props.draft.mapping };
+    get.mockResolvedValueOnce({ data: [{ ...active, active: saved, custom: saved }, ipv6] });
+    const apply = card.findAllByType('button').find(b =>
+      b.findAllByType('span').some(span => span.children.includes('ip_database.apply')))!;
+    await act(async () => apply.props.onClick());
+    expect(preview()).toMatchObject({ company: 'EXAMPLE', asOrg: undefined });
+    expect(get.mock.calls.map(call => call[0])).toEqual(['/test/usage-service/ipregion/test', '/test/usage-service/ipregion/status']);
+    await act(async () => input.props.onChange({ target: { value: '' } }));
+    expect(view.root.findAllByType(DatabaseCard)[0].findByType('code').children).toContain(file.sample);
+    expect(preview().region).toBe('中国 · 北京市 · 北京市 · 海淀区');
+  });
+
+  it('keeps the active file data out of the pending mapping and handles local IPs', async () => {
+    const replacement = { ...custom, id: 'file2', sample: '中国|广东省|深圳市|南山区|0|电信' };
+    get.mockResolvedValueOnce({ data: [{ ...active, custom: replacement }, ipv6] });
+    await upload();
+    const panel = view.root.findByType(DisplayPanel);
+    get.mockResolvedValueOnce({ data: defaultDisplay });
+    await act(async () => panel.findByType('button').props.onClick());
+    const card = view.root.findAllByType(DatabaseCard)[0];
+    const input = view.root.findAllByType('input')[0];
+    const submit = () => act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+    const preview = () => panel.findByType(IpLocation).props;
+    await act(async () => input.props.onChange({ target: { value: '8.8.8.8' } }));
+    await act(async () => view.root.findAllByType(Select)[0].props.onChange('custom'));
+    get.mockResolvedValueOnce({ data: { ip: '8.8.8.8', family: 'ipv4', source: 'custom', raw: custom.sample } });
+    await submit();
+    expect(preview().region).toBe('中国 · 山东省 · 济南市 · 历下区');
+    expect(card.findByType('code').children).toContain(replacement.sample);
+    await act(async () => input.props.onChange({ target: { value: '::1' } }));
+    get.mockResolvedValueOnce({ data: { ip: '::1', family: 'ipv6', source: 'local', raw: '' } });
+    await submit();
+    expect(preview().region).toBe('local');
+    expect(card.findByType('code').children).toContain(replacement.sample);
   });
 
   it('tracks the selected upload until the server confirms it and status is refreshed', async () => {
@@ -178,9 +347,26 @@ describe('IP database management', () => {
     const fields = card.findAllByType(Select).slice(2);
     expect(fields.map(el => el.props.id)).toEqual([
       'ipv4-alpha2_code', 'ipv4-country', 'ipv4-province', 'ipv4-city', 'ipv4-district', 'ipv4-township',
-      'ipv4-isp', 'ipv4-asn', 'ipv4-as_org', 'ipv4-currency', 'ipv4-longitude', 'ipv4-latitude',
+      'ipv4-isp', 'ipv4-asn', 'ipv4-as_org', 'ipv4-company', 'ipv4-currency', 'ipv4-longitude', 'ipv4-latitude',
     ]);
     expect(fields.find(el => el.props.id === 'ipv4-as_org')?.props.value).toBe('7');
+  });
+
+  it('keeps AS organization and company independent in the eight-field preset and mapping', async () => {
+    const sample = '中国|广东省|深圳市||电信|AS4134|Network|Example Ltd';
+    const file = { ...custom, format: 'asn_8', sample };
+    get.mockResolvedValueOnce({ data: [{ ...staged, custom: file }, ipv6] });
+    await upload();
+    const card = view.root.findAllByType(DatabaseCard)[0];
+    const format = card.findAllByType(Select)[1];
+    expect(format.props.options.map((o: { value: string }) => o.value)).toEqual(['asn_8', 'mapped']);
+    get.mockResolvedValueOnce({ data: { ip: '8.8.8.8', family: 'ipv4', format: 'asn_8', source: 'custom',
+      raw: sample, as_org: 'Network', company: 'Example Ltd' } });
+    await act(async () => view.root.findAllByType('input')[0].props.onChange({ target: { value: '8.8.8.8' } }));
+    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
+    expect(view.root.findAllByType('dd').map(el => el.children[0])).toEqual(expect.arrayContaining(['Network', 'Example Ltd']));
+    await act(async () => format.props.onChange('mapped'));
+    expect(card.props.draft.mapping).toMatchObject({ as_org: 7, company: 8 });
   });
 
   it('previews a candidate without activation and applies only the selected family', async () => {
@@ -219,7 +405,7 @@ describe('IP database management', () => {
     const card = () => view.root.findAllByType(DatabaseCard)[0];
     const input = view.root.findAllByType('input')[0];
     const lookup = async (ip: string) => {
-      get.mockResolvedValueOnce({ data: { ip, family: 'ipv4', source: 'custom' } });
+      get.mockResolvedValueOnce({ data: { ip, family: 'ipv4', source: 'custom', raw: full.sample } });
       await act(async () => input.props.onChange({ target: { value: ip } }));
       await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault: vi.fn() }));
     };

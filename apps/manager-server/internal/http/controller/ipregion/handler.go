@@ -3,6 +3,7 @@ package ipregion
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -26,7 +27,7 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/usage-service/ipregion/status" || r.URL.Path == "/usage-service/ipregion/test" {
 		method = http.MethodGet
 	}
-	if r.Method != method {
+	if r.Method != method && !(r.URL.Path == "/usage-service/ipregion/display" && r.Method == http.MethodGet) {
 		response.MethodNotAllowed(w)
 		return
 	}
@@ -51,6 +52,40 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			response.JSON(w, http.StatusOK, status)
 			return
 		}
+	case "/usage-service/ipregion/display":
+		if r.Method == http.MethodGet {
+			response.JSON(w, http.StatusOK, manager.Display())
+			return
+		}
+		var input struct {
+			Previous ipregion.DisplaySettings `json:"previous"`
+			Next     ipregion.DisplaySettings `json:"next"`
+		}
+		body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		if readErr != nil || json.Unmarshal(body, &input) != nil {
+			err = ipregion.ErrInput
+			break
+		}
+		err = manager.SaveDisplay(r.Context(), input.Previous, input.Next)
+	case "/usage-service/ipregion/lookup":
+		// 仅解析可见行，批次和请求体均有上限。空地址对应未知分组，重复地址只查询一次。
+		var ips []string
+		body, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 4096))
+		if readErr != nil || json.Unmarshal(body, &ips) != nil || len(ips) == 0 || len(ips) > 50 {
+			err = ipregion.ErrInput
+			break
+		}
+		locations := make(map[string]ipregion.Location, len(ips))
+		for _, ip := range ips {
+			if r.Context().Err() != nil {
+				return
+			}
+			if _, exists := locations[ip]; ip != "" && !exists {
+				locations[ip], _ = manager.Locate(ip)
+			}
+		}
+		response.JSON(w, http.StatusOK, locations)
+		return
 	case "/usage-service/ipregion/test":
 		var preview ipregion.Preview
 		preview, err = manager.TestIP(params.Get("ip"), family, revision, params.Get("target"), layout)

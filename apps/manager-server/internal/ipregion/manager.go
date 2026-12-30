@@ -19,6 +19,7 @@ type Manager struct {
 	op         sync.Mutex
 	mu         sync.RWMutex
 	generation uint64
+	display    DisplaySettings
 	active     *Resolver // 官方库独立更新，自定义库按协议覆盖。
 
 	choices   [2]selection
@@ -39,6 +40,7 @@ func NewManager(bundled, dataDir string) *Manager {
 			return http.ErrUseLastResponse
 		}},
 	}
+	m.restoreDisplay()
 	defer m.restoreChoices()
 	if err := m.restore(); err != nil {
 		log.Printf("restore ip2region snapshot: %v", err)
@@ -108,15 +110,27 @@ func (m *Manager) Generation() uint64 {
 	return m.generation
 }
 
-// Lookup 读锁覆盖文件访问，确保切换时旧文件不会被正在执行的查询使用。
+// Lookup 返回完整数据，不受展示设置影响。
 func (m *Manager) Lookup(ip string) Result {
+	record, _ := m.lookup(ip)
+	return record.Result
+}
+
+// Locate 统一返回单 IP 展示信息和城市汇总键，两者共用同一次查库。
+func (m *Manager) Locate(ip string) (Location, string) {
+	record, settings := m.lookup(ip)
+	return settings.location(record), record.Region
+}
+
+// 读锁覆盖文件访问和设置快照，防止切换时读取已关闭的文件。
+func (m *Manager) lookup(ip string) (parsedRegion, DisplaySettings) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
-		return Result{}
+		return parsedRegion{}, defaultDisplay
 	}
 	addr = addr.Unmap()
 	if m == nil {
-		return (*Resolver)(nil).lookup(addr)
+		return (*Resolver)(nil).lookup(addr), defaultDisplay
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -124,7 +138,7 @@ func (m *Manager) Lookup(ip string) Result {
 	if r == nil {
 		r = m.active
 	}
-	return r.lookup(addr)
+	return r.lookup(addr), m.display
 }
 
 // Close 等待正在安装的快照和查询完成后再关闭文件。

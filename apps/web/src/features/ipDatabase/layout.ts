@@ -6,7 +6,29 @@ export const presets: Record<Exclude<Format, 'mapped'>, Mapping> = {
   legacy_5: { country: 1, province: 3, city: 4, isp: 5 },
   extended_6: { country: 1, province: 2, city: 3, district: 4, township: 5, isp: 6 },
   asn_7: { country: 1, province: 2, city: 3, district: 4, isp: 5, asn: 6, as_org: 7 },
+  asn_8: { country: 1, province: 2, city: 3, district: 4, isp: 5, asn: 6, as_org: 7, company: 8 },
 };
+
+export type SampleFields = Partial<Record<typeof roles[number], string>>;
+
+// 演示查询和展示草稿都从原始列取值，保留同名行政层级，按服务端规则忽略占位值。
+export function sampleFields(raw: string, layout: Pick<Draft, 'format' | 'mapping'>): SampleFields {
+  const columns = layout.format === 'mapped' ? layout.mapping : presets[layout.format];
+  const fields = raw.split('|');
+  // 预设要求段数匹配，自定义映射只要求所选列存在，避免异常记录的列值错位。
+  if (!columns) return {};
+  const last = Math.max(...Object.values(columns));
+  if (layout.format === 'mapped' ? last > fields.length : last !== fields.length) return {};
+  const values: SampleFields = {};
+  for (const role of roles) {
+    const column = columns[role];
+    if (!column) continue;
+    const value = fields[column - 1]?.trim();
+    if (!value || value === 'Reserved' || (value === '0' && role !== 'longitude' && role !== 'latitude')) continue;
+    values[role] = value;
+  }
+  return values;
+}
 
 // 同一文件换了布局也可单独预览，生效库仍按原映射查询。
 export function hasCandidate({ source, custom, active }: DatabaseStatus, draft: Draft) {

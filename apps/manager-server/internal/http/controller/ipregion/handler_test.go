@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/app"
@@ -27,7 +28,7 @@ func TestIPRegionAuthorization(t *testing.T) {
 		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodGet, path, "", ""), http.StatusUnauthorized)
 		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, path, "", testutil.AdminKey), http.StatusMethodNotAllowed)
 	}
-	for _, path := range []string{"/usage-service/ipregion/check", "/usage-service/ipregion/update", "/usage-service/ipregion/select", "/usage-service/ipregion/delete", "/usage-service/ipregion/upload"} {
+	for _, path := range []string{"/usage-service/ipregion/lookup", "/usage-service/ipregion/check", "/usage-service/ipregion/update", "/usage-service/ipregion/select", "/usage-service/ipregion/delete", "/usage-service/ipregion/upload"} {
 		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, path, "", ""), http.StatusUnauthorized)
 		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodGet, path, "", testutil.AdminKey), http.StatusMethodNotAllowed)
 	}
@@ -36,6 +37,24 @@ func TestIPRegionAuthorization(t *testing.T) {
 	var databases [2]ipregion.DatabaseStatus
 	testutil.DecodeJSON(t, status, &databases)
 	prefix := "/usage-service/ipregion/"
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		testutil.RequireStatus(t, testutil.Request(t, handler, method, prefix+"display", "", ""), http.StatusUnauthorized)
+	}
+	display := testutil.Request(t, handler, http.MethodGet, prefix+"display", "", testutil.AdminKey)
+	testutil.RequireStatus(t, display, http.StatusOK)
+	body := `{"previous":` + display.Body.String() + `,"next":{"city":true,"style":"single","truncate":true}}`
+	testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, prefix+"display", body, testutil.AdminKey), http.StatusOK)
+	testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, prefix+"display", body, testutil.AdminKey), http.StatusConflict)
+	locations := testutil.Request(t, handler, http.MethodPost, prefix+"lookup", `["127.0.0.1","127.0.0.1","","::1"]`, testutil.AdminKey)
+	testutil.RequireStatus(t, locations, http.StatusOK)
+	var byIP map[string]ipregion.Location
+	testutil.DecodeJSON(t, locations, &byIP)
+	if len(byIP) != 2 || byIP["127.0.0.1"].Region != "local" || byIP["::1"].Region != "local" {
+		t.Fatalf("unexpected batch: %+v", byIP)
+	}
+	for _, body := range []string{"[]", "invalid", `["::1"][]`, `["::1"]` + strings.Repeat(" ", 4096), "[" + strings.Repeat(`"::1",`, 50) + `"::1"]`} {
+		testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPost, prefix+"lookup", body, testutil.AdminKey), http.StatusBadRequest)
+	}
 	params := "?family=ipv4&revision=" + databases[0].Revision
 	req := httptest.NewRequest(http.MethodPost, prefix+"upload"+params+"&name=slow.xdb", timedOutBody{})
 	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)

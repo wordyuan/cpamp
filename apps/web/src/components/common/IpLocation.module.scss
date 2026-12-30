@@ -1,31 +1,79 @@
 .location {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-  max-width: 18em;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: min(20em, 66vw);
+  max-width: 100%;
+  line-height: 1.4;
   text-align: left;
   white-space: normal;
-  overflow-wrap: anywhere;
+
+  &[role='button'] { cursor: pointer; }
+  &:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 3px; border-radius: 3px; }
+
+  [data-line] {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
 }
 
-.organization {
-  flex-basis: 100%;
+.network {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 6px;
+}
+
+.details {
   color: var(--text-secondary);
   font-size: 12px;
-  line-height: 1.4;
+
+  small { font: inherit; color: inherit; }
+  small + small::before { content: ' · '; color: var(--text-tertiary); }
 }
 
 .ispBadge {
-  max-width: min(100%, 12em);
+  box-sizing: border-box;
+  flex: 0 0 auto;
   padding: 1px 5px;
-  overflow: hidden;
   border: 1px solid var(--border-color);
   border-radius: 5px;
   background: var(--surface-subtle);
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.35;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+}
+
+.location .ispBadge:not(:only-child) { max-width: 48%; }
+
+.single {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  .place { flex-shrink: 1; }
+  .network { flex-shrink: 1; }
+}
+
+.full {
+  .network { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .details { display: contents; }
+  .details small { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .details small + small::before { content: none; }
+  .ispBadge:not(:only-child) { max-width: 100%; }
+}
+
+.location.wrap {
+  flex-wrap: wrap;
+  .network { flex-wrap: wrap; }
+  [data-line], .details small, .ispBadge:not(:only-child) {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+  }
 }

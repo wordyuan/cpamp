@@ -32,7 +32,23 @@ export type Config = {
   Rules: { Kind: string; Enabled: boolean; Count: number; Seconds: number }[];
 };
 
-export type Item = {
+// 安全中心沿用大写接口字段，所有列表和审计详情统一转换为归属地组件参数。
+type SecurityLocation = {
+  Region?: string;
+  ISP?: string;
+  ASN?: string;
+  ASOrg?: string;
+  Company?: string;
+  Style?: 'compact' | 'single' | 'full';
+  Wrap?: boolean;
+};
+
+export const locationProps = (row: SecurityLocation) => ({
+  region: row.Region, isp: row.ISP, asn: row.ASN, asOrg: row.ASOrg,
+  company: row.Company, displayStyle: row.Style, wrap: row.Wrap,
+});
+
+export type Item = SecurityLocation & {
   Label: string;
   Eligible?: boolean;
   N: number;
@@ -40,10 +56,9 @@ export type Item = {
   High: number;
   Region: string;
   ISP: string;
-  ASOrg?: string;
 };
 
-export type SecurityEvent = {
+export type SecurityEvent = SecurityLocation & {
   ID: number;
   Eligible: boolean;
   At: number;
@@ -75,7 +90,6 @@ export type SecurityEvent = {
   Risk: boolean;
   Region: string;
   ISP: string;
-  ASOrg?: string;
 };
 
 export type Board = {
@@ -119,7 +133,7 @@ export type BanSummary = { Unique: number; Matches: string[] };
 export type Bans = {
   Page: number;
   Total: number;
-  Bans: { IP: string; Jail: string; Until: string; Region?: string; ISP?: string; ASOrg?: string; Reason?: string }[];
+  Bans: (SecurityLocation & { IP: string; Jail: string; Until: string; Reason?: string })[];
   ReasonsUnavailable?: boolean;
   Cloudflare: string;
 };

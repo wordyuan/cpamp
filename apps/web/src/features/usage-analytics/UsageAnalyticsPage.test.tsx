@@ -1153,6 +1153,15 @@ describe('UsageAnalyticsPage', () => {
     );
   });
 
+  it('renders both organizations returned for the visible IP', () => {
+    mocks.usageState = {
+      ...createUsageState({ activeTab: 'clientIPs' }),
+      clientIPLocations: { '203.0.113.1': { as_org: 'Network', company: 'Example Ltd', asn: 'AS123', style: 'full' } },
+    };
+    const cell = renderPage().root.findAllByType('tbody')[0].findAllByType('tr')[0].findAllByType('td')[2];
+    expect(cell.findAllByType('small').map(node => getText(node))).toEqual(['AS123', 'Network', 'Example Ltd']);
+  });
+
   it('shows the organization without an ISP or a tooltip', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
     usageState.clientIPRows[0].asOrg = 'Example Network';

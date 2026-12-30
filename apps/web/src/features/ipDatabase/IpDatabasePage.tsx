@@ -6,14 +6,15 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { IconGlobe, IconRefreshCw, IconSearch } from '@/components/ui/icons';
 import { isDemoMode } from '@/features/demo/demoMode';
-import { createDemoDatabaseApi } from './demo';
+import { createDemoDatabaseApi, demoTestIP } from './demo';
+import { DisplayPanel } from './DisplayPanel';
 import { IpRegionUpdate } from './IpRegionUpdate';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useAuthStore } from '@/stores';
 import { databaseApi, extraFields, type Change, type DatabaseStatus, type Draft, type Family, type Preview, type Target } from './api';
 import { DatabaseCard, type UploadProgress } from './DatabaseCard';
-import { hasCandidate, lookupFamily } from './layout';
+import { hasCandidate, lookupFamily, sampleFields } from './layout';
 import s from './IpDatabasePage.module.scss';
 
 const version = (family: Family) => family === 'ipv4' ? 'IPv4' : 'IPv6';
@@ -41,7 +42,9 @@ export function IpDatabasePage() {
   const [drafts, setDrafts] = useState<Partial<Record<Family, Draft>>>({});
   const [choice, setChoice] = useState<{ family: Family; target: Target }>();
   const [ip, setIp] = useState('');
-  const [result, setResult] = useState<Preview>();
+  // 映射变化后服务端解析结果失效，同一文件的原始列仍可供下方两个面板使用。
+  const [test, setTest] = useState<{ result?: Preview; sample?: Pick<Preview, 'ip' | 'raw' | 'family'> }>();
+  const result = test?.result;
   const [busy, setBusy] = useState<'test' | 'load' | { family: Family; action: Change['action'] }>();
   const [upload, setUpload] = useState<UploadProgress>();
   const [message, setMessage] = useState('');
@@ -68,6 +71,13 @@ export function IpDatabasePage() {
   const selected = options.find(option => option.value === preferred) ?? options[0];
   const target = selected?.value;
 
+  // 顶部测试可以指定旧库或待应用文件，按实际查询来源解释原始列，不能套用另一份文件的映射。
+  const tested = result ?? test?.sample;
+  const layout = target === 'candidate' ? draft : target === 'custom' ? database?.active : database?.official;
+  const preview = tested && layout ? {
+    ip: tested.ip, fields: sampleFields(tested.raw, layout), local: result?.source === 'local',
+  } : undefined;
+
   // 串行执行操作，分别跟踪浏览器发送、服务端确认和状态刷新，旧请求不能更新新上传的进度。
   async function run(action: 'load' | 'test' | { status: DatabaseStatus; change: Change }) {
     if ((!demo && (!base || !key)) || request.current) return;
@@ -79,7 +89,7 @@ export function IpDatabasePage() {
     setBusy(typeof action === 'string' ? action : { family: action.status.family, action: action.change.action });
     setError('');
     setMessage('');
-    setResult(undefined);
+    setTest(undefined);
     try {
       if (action === 'test') {
         if (!database || !target || !draft) return;
@@ -87,7 +97,12 @@ export function IpDatabasePage() {
           family, revision: database.revision, target,
           ...(target === 'candidate' ? { format: draft.format, mapping: draft.mapping } : {}),
         });
-        if (!signal.aborted) setResult(preview);
+        if (signal.aborted) return;
+        const sameFile = target === 'candidate' || (target === 'custom' && database.active?.id === database.custom?.id);
+        const sample = sameFile && preview.raw && database.custom
+          ? { ip: preview.ip, family: preview.family, raw: preview.raw }
+          : undefined;
+        setTest({ result: preview, sample });
         return;
       }
       if (action !== 'load') {
@@ -120,6 +135,12 @@ export function IpDatabasePage() {
         const updatedDrafts = { ...drafts };
         for (const db of next) {
           const previous = databases.find(item => item.family === db.family);
+          // 保存映射会更新版本号，仅在生效文件和候选文件仍是原文件时保留测试样本。
+          if (action.change.action === 'select' && action.status.family === db.family &&
+            test?.sample?.family === db.family && db.source === 'custom' && db.active?.id &&
+            db.active.id === action.status.custom?.id && db.active.id === db.custom?.id) {
+            setTest({ sample: test.sample });
+          }
           if (db.family === action.status.family || db.revision !== previous?.revision) {
             updatedDrafts[db.family] = initialDraft(db, uploaded);
           }
@@ -157,8 +178,8 @@ export function IpDatabasePage() {
     setDatabases([]);
     setDrafts({});
     setChoice(undefined);
-    setIp(demo ? '192.0.2.15' : '');
-    setResult(undefined);
+    setIp(demo ? demoTestIP : '');
+    setTest(undefined);
     setBusy(undefined);
     setError('');
     setMessage('');
@@ -188,10 +209,10 @@ export function IpDatabasePage() {
       <form className={s.query} onSubmit={event => { event.preventDefault(); void run('test'); }}>
         <Input aria-label={t('ip_database.lookup')} placeholder={t('ip_database.placeholder')}
           value={ip} maxLength={64} required disabled={!!busy} autoComplete="off"
-          onChange={event => { setIp(event.target.value); setResult(undefined); }} />
+          onChange={event => { setIp(event.target.value); setTest(undefined); }} />
         <Select ariaLabel={t('ip_database.source')} value={target ?? ''} fullWidth disabled={!!busy || !target}
           placeholder={t('ip_database.missing')} options={options}
-          onChange={value => { setChoice({ family, target: value as Target }); setResult(undefined); }} />
+          onChange={value => { setChoice({ family, target: value as Target }); setTest(undefined); }} />
         <Button type="submit" loading={busy === 'test'} disabled={!!busy || !ip.trim() || !target}>
           <IconSearch size={16} />{t('ip_database.test')}
         </Button>
@@ -216,18 +237,20 @@ export function IpDatabasePage() {
         {databases.map(status => <DatabaseCard key={status.family + status.revision}
           status={status} draft={drafts[status.family] ?? initialDraft(status)} busy={!!busy}
           processing={typeof busy === 'object' && busy.family === status.family ? busy.action : undefined}
-          upload={upload}
+          upload={upload} sample={test?.sample?.family === status.family ? test.sample : undefined}
           onDraft={draft => {
             setDrafts(previous => ({ ...previous, [status.family]: draft }));
-            setResult(undefined);
             setMessage('');
             setError('');
+            if (ip.trim() && status.family !== family) return;
+            setTest(draft.source === 'custom' && test?.sample ? { sample: test.sample } : undefined);
             const pending = draft.source === 'custom' && hasCandidate(status, draft);
             setChoice({ family: status.family, target: pending ? 'candidate' : draft.source });
           }}
           onChange={change => void run({ status, change })} />)}
       </div>
       <small>{t('ip_database.hint')}</small>
+      <DisplayPanel api={api} preview={preview} disabled={!!busy} />
     </>}
     <section className={s.panel}>
       <div className={s.between}>

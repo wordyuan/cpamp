@@ -31,7 +31,13 @@ vi.mock('@/features/monitoring/services/monitoringMetaService', () => ({
   loadMonitoringMetaPayload: monitoringMetaMocks.load,
 }));
 
+const lookup = vi.hoisted(() => vi.fn());
+vi.mock('@/services/api/usageService', () => ({
+  monitoringAnalyticsApi: { getClientIPLocations: lookup },
+}));
+
 vi.mock('@/stores', () => ({
+  useAuthStore: (selector: (state: { managementKey: string }) => unknown) => selector({ managementKey: 'key' }),
   useConfigStore: (selector: (state: { config: null }) => unknown) => selector({ config: null }),
 }));
 
@@ -315,6 +321,40 @@ describe('useUsageAnalytics request orchestration', () => {
       await Promise.resolve();
     });
   };
+
+  it('resolves only visible IPs and ignores an obsolete batch after filtering', async () => {
+    vi.useFakeTimers();
+    try {
+      const data = {
+        ...emptyAnalyticsResponse,
+        client_ip_locations_deferred: true,
+        client_ip_stats: Array.from({ length: 12 }, (_, i) => ({
+          client_ip: '203.0.113.' + (i + 1), cost: i, calls: 1,
+        })),
+      } as MonitoringAnalyticsResponse;
+      useMonitoringAnalyticsMock.mockImplementation((params) =>
+        params.include?.client_ip_stats ? { ...resultFor(params), data } : resultFor(params)
+      );
+      let finish!: (value: unknown) => void;
+      lookup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await renderHook();
+      await act(async () => latestResult?.setActiveTab('clientIPs'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(lookup.mock.calls[0][2]).toEqual(Array.from({ length: 8 }, (_, i) => '203.0.113.' + (12 - i)));
+      lookup.mockResolvedValueOnce({ '203.0.113.3': { company: 'Example Ltd' } });
+      await act(async () => latestResult?.setClientIpKeyword('113.3'));
+      expect(lookup.mock.calls[0][3].aborted).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(lookup.mock.calls[1][2]).toEqual(['203.0.113.3']);
+      await act(async () => finish({ '203.0.113.12': { region: 'old' } }));
+      expect(latestResult?.clientIPLocations).toEqual({ '203.0.113.3': { company: 'Example Ltd' } });
+      await act(async () => latestResult?.setClientIpKeyword('not-found'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it('uses a tab-scoped main request and a tab-independent selector request', async () => {
     await renderHook();
