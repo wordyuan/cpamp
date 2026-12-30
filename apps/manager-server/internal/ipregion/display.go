@@ -164,7 +164,7 @@ func (m *Manager) SaveDisplay(ctx context.Context, previous, next DisplaySetting
 		return ErrBusy
 	}
 	defer m.op.Unlock()
-	if m.display != previous {
+	if m.Display() != previous {
 		return ErrChanged
 	}
 	if next == previous {

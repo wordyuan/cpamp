@@ -5,6 +5,7 @@ import { SelectionCheckbox } from '@/components/ui/SelectionCheckbox';
 import { IpLocation } from '@/components/common/IpLocation';
 import { DisplayPanel } from './DisplayPanel';
 import { defaultDisplay } from './api';
+import { sampleFields } from './layout';
 import { Select } from '@/components/ui/Select';
 import { isDemoMode } from '@/features/demo/demoMode';
 import { IpDatabasePage } from './IpDatabasePage';
@@ -34,12 +35,16 @@ it('expands clipped text by touch or keyboard without selecting the table row', 
   try {
     await act(async () => {
       view = create(<IpLocation region="北京" isp="联通" asOrg="Long organization" />, {
-        createNodeMock: () => ({ querySelectorAll: () => [{ scrollWidth: 300, clientWidth: 120 }] }),
+        createNodeMock: () => ({ closest: () => null, querySelectorAll: () => [{ scrollWidth: 300, clientWidth: 120 }] }),
       });
     });
     const trigger = () => view.root.findByProps({ role: 'button' });
     expect(trigger().props.title).toBe('北京\n联通\nLong organization');
+    expect(trigger().props['aria-label']).toContain('usage_analytics.client_ip_expand');
+    expect(view.root.findByProps({ id: trigger().props['aria-controls'] })).toBeDefined();
     const stopPropagation = vi.fn();
+    await act(async () => trigger().props.onKeyDown({ key: 'Escape', stopPropagation }));
+    expect(stopPropagation).not.toHaveBeenCalled();
     await act(async () => trigger().props.onClick({ currentTarget: { focus: vi.fn() }, stopPropagation }));
     expect(trigger().props['aria-expanded']).toBe(true);
     expect(stopPropagation).toHaveBeenCalledOnce();
@@ -47,12 +52,63 @@ it('expands clipped text by touch or keyboard without selecting the table row', 
     expect(trigger().props['aria-expanded']).toBe(false);
     await act(async () => trigger().props.onKeyDown({ key: 'Enter', stopPropagation, preventDefault: vi.fn() }));
     expect(trigger().props['aria-expanded']).toBe(true);
-    await act(async () => trigger().props.onBlur());
-    expect(trigger().props['aria-expanded']).toBe(false);
+    await act(async () => trigger().props.onKeyDown({ key: 'Enter', repeat: true, stopPropagation, preventDefault: vi.fn() }));
+    expect(trigger().props['aria-expanded']).toBe(true);
+    expect(trigger().props.onBlur).toBeUndefined();
+    expect(trigger().props['aria-label']).toContain('usage_analytics.client_ip_collapse');
   } finally {
     await act(async () => view?.unmount());
     vi.unstubAllGlobals();
   }
+});
+
+it('keeps one tab stop per table and moves it with the arrow keys', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let view!: ReactTestRenderer;
+  const nodes: { tabIndex: number; focus: () => void }[] = [];
+  const table = {
+    querySelector: () => nodes.find(node => node.tabIndex === 0),
+    querySelectorAll: () => nodes,
+  };
+  const triggers = () => view.root.findAllByProps({ role: 'button' });
+  try {
+    await act(async () => {
+      view = create(<><IpLocation region="A" /><IpLocation region="B" /></>, {
+        createNodeMock: () => {
+          const index = nodes.length;
+          const node = {
+            tabIndex: -1,
+            closest: () => table,
+            setAttribute: vi.fn(),
+            removeAttribute: vi.fn(),
+            querySelectorAll: () => [{ scrollWidth: 300, clientWidth: 120 }],
+            focus: () => triggers()[index].props.onFocus({ currentTarget: node }),
+          };
+          nodes.push(node);
+          return node;
+        },
+      });
+    });
+    expect(nodes.map(node => node.tabIndex)).toEqual([0, -1]);
+    await act(async () => triggers()[0].props.onKeyDown({
+      currentTarget: nodes[0], key: 'ArrowDown', stopPropagation: vi.fn(), preventDefault: vi.fn(),
+    }));
+    expect(nodes.map(node => node.tabIndex)).toEqual([-1, 0]);
+    await act(async () => view.update(<><IpLocation region="A" /></>));
+    expect(nodes[0].tabIndex).toBe(0);
+  } finally {
+    await act(async () => view?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('allows a missing trailing company only for the eight-field preset', () => {
+  const raw = '中国|山东省|济南市|历下区|联通|AS4837|Org';
+  const fields = sampleFields(raw, { format: 'asn_8' });
+  expect(fields).toMatchObject({ as_org: 'Org', asn: 'AS4837', isp: '联通' });
+  expect(fields).toEqual(sampleFields(raw + '|', { format: 'asn_8' }));
+  expect(sampleFields(raw, { format: 'mapped', mapping: { company: 8, as_org: 7 } })).toEqual({});
+  expect(sampleFields(raw.slice(0, -4), { format: 'asn_8' })).toEqual({});
 });
 
 it('renders both demo cards and simulates lookup, mapping and replacement without manager requests', async () => {
@@ -210,6 +266,70 @@ describe('IP database management', () => {
     }
     expect(button('apply').props.disabled).toBe(true);
     expect(panel().findByProps({ role: 'alert' }).children).toContain('ip_database.display_empty');
+  });
+
+  it('keeps edits across conflicts and only replaces them after explicit loading', async () => {
+    const panel = view.root.findByType(DisplayPanel);
+    const toggle = panel.findByType('button');
+    const click = (key: string) => act(async () => panel.findAllByType('button')
+      .find(item => item.findAllByType('span').some(span => span.children.includes('ip_database.' + key)))!.props.onClick());
+    const check = (key: string) => panel.findAllByType(SelectionCheckbox)
+      .find(box => box.props.label === 'ip_database.' + key)!;
+    const server = { ...defaultDisplay, style: 'full' };
+    const conflict = { response: { status: 409, data: { code: 'changed' } } };
+    get.mockResolvedValueOnce({ data: defaultDisplay });
+    await act(async () => toggle.props.onClick());
+    await act(async () => check('company').props.onChange(true));
+    await act(async () => toggle.props.onClick());
+    await act(async () => toggle.props.onClick());
+    expect(get).toHaveBeenCalledTimes(2);
+    post.mockRejectedValueOnce(conflict);
+    get.mockRejectedValueOnce(new Error('offline'));
+    await click('apply');
+    expect(panel.findByProps({ role: 'alert' }).children).toContain('ip_database.error_display_read');
+    get.mockResolvedValueOnce({ data: server });
+    await click('refresh');
+    expect(panel.findByProps({ role: 'alert' }).children).toContain('ip_database.error_display_conflict');
+    expect(panel.findAllByType('small').some(el => el.children.join('').includes('ip_database.display_full'))).toBe(true);
+    expect(check('company').props.checked).toBe(true);
+    await act(async () => check('asn').props.onChange(true));
+    const newer = { ...server, truncate: false };
+    post.mockRejectedValueOnce(conflict);
+    get.mockResolvedValueOnce({ data: newer });
+    await click('display_retry');
+    const draft = { ...defaultDisplay, company: true, asn: true };
+    expect(post.mock.calls[1][1]).toEqual({ previous: server, next: draft });
+    await click('display_retry');
+    expect(post.mock.calls[2][1]).toEqual({ previous: newer, next: draft });
+    await act(async () => check('country').props.onChange(false));
+    post.mockRejectedValueOnce(conflict);
+    get.mockResolvedValueOnce({ data: server });
+    await click('apply');
+    expect(check('country').props.checked).toBe(false);
+    await click('display_load');
+    expect(check('country').props.checked).toBe(true);
+    expect(panel.findByType(IpLocation).props.displayStyle).toBe('full');
+    await act(async () => toggle.props.onClick());
+    get.mockResolvedValueOnce({ data: draft });
+    await act(async () => toggle.props.onClick());
+    expect(check('company').props.checked).toBe(true);
+    expect(post).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not treat a busy response as a display conflict', async () => {
+    const panel = view.root.findByType(DisplayPanel);
+    get.mockResolvedValueOnce({ data: defaultDisplay });
+    await act(async () => panel.findByType('button').props.onClick());
+    const check = () => panel.findAllByType(SelectionCheckbox).find(box => box.props.label === 'ip_database.asn')!;
+    await act(async () => check().props.onChange(true));
+    post.mockRejectedValueOnce({ response: { status: 409, data: { code: 'busy' } } });
+    await act(async () => panel.findAllByType('button').find(item =>
+      item.findAllByType('span').some(span => span.children.includes('ip_database.apply')))!.props.onClick());
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(check().props.checked).toBe(true);
+    expect(panel.findByProps({ role: 'alert' }).children).toContain('ip_database.error_busy');
+    await act(async () => check().props.onChange(false));
+    expect(panel.findAllByProps({ role: 'alert' })).toHaveLength(0);
   });
 
   it('shares one top-level test with the mapping columns and the live display draft', async () => {

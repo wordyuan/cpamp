@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lionsoul2014/ip2region/binding/golang/xdb"
@@ -238,11 +239,63 @@ func TestASN8Database(t *testing.T) {
 		t.Fatalf("active: %+v", r)
 	}
 	layout := Layout{Format: "mapped", Mapping: map[string]int{"company": 7, "as_org": 8}}
-	if got := layout.parse(raw); got.ASOrg != "Company" || got.Company != "Network" {
+	if got, err := layout.parseRecord(raw); err != nil || got.ASOrg != "Company" || got.Company != "Network" {
 		t.Fatalf("mapped: %+v", got)
 	}
 	if (Layout{Format: asn7}).valid(8) || (Layout{Format: asn8}).valid(7) {
 		t.Fatal("preset must match column count")
+	}
+}
+
+// 四个 IPv4 /2 网段共用一个文件，上传探针命中第二段，其他网段在实际查询时才被解析。
+func TestASN8MixedRows(t *testing.T) {
+	const prefix = "中国|山东省|济南市|历下区|联通|AS4837"
+	rows := []string{prefix + "|Org", prefix + "|Org|Company", prefix + "|Org|", prefix}
+	v := xdb.IPv4
+	data := fixtureXDB(v, strings.Join(rows, ""))
+	start := len(data) - v.SegmentIndexSize
+	data = append(data, make([]byte, 3*v.SegmentIndexSize)...)
+	order := binary.LittleEndian
+	order.PutUint32(data[12:], uint32(len(data)-v.SegmentIndexSize))
+	offset := xdb.XdbBufferMinBytes
+	for i, raw := range rows {
+		pos := start + i*v.SegmentIndexSize
+		row := data[pos:]
+		order.PutUint32(row, uint32(i)<<30)
+		order.PutUint32(row[4:], uint32(i+1)<<30-1)
+		order.PutUint16(row[8:], uint16(len(raw)))
+		order.PutUint32(row[10:], uint32(offset))
+		offset += len(raw)
+		for j := i << 14; j < (i+1)<<14; j++ {
+			vector := data[xdb.HeaderInfoLength+j*xdb.VectorIndexSize:]
+			order.PutUint32(vector, uint32(pos))
+			order.PutUint32(vector[4:], uint32(pos))
+		}
+	}
+
+	ctx := context.Background()
+	m := NewManager("", t.TempDir())
+	defer m.Close()
+	if err := m.Upload(ctx, "ipv4", m.revision(0), "mixed.xdb", bytes.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Select(ctx, "ipv4", m.revision(0), "custom", Layout{Format: asn8}); err != nil {
+		t.Fatal(err)
+	}
+	for i, ip := range []string{"8.8.8.8", "113.92.157.29", "150.1.1.1"} {
+		got := m.Lookup(ip)
+		preview, err := m.TestIP(ip, "", "", "", Layout{})
+		if err != nil || preview.Raw != rows[i] || preview.Result != got || got.ISP != "联通" ||
+			got.ASOrg != "Org" || got.Company != []string{"", "Company", ""}[i] {
+			t.Fatalf("row %d: %+v, preview %+v, %v", i, got, preview, err)
+		}
+	}
+	const bad = "200.1.1.1"
+	if got := m.Lookup(bad); got != (Result{}) || m.override[0].cache.Len() != 3 {
+		t.Fatalf("malformed row returned data or was cached: %+v", got)
+	}
+	if _, err := m.TestIP(bad, "", "", "", Layout{}); !errors.Is(err, ErrFormat) {
+		t.Fatalf("malformed preview: %v", err)
 	}
 }
 

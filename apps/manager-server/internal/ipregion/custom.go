@@ -261,7 +261,15 @@ func (m *Manager) TestIP(ip, family, revision, target string, layout Layout) (Pr
 		if err != nil {
 			return Preview{}, err
 		}
-		p.Result = r.layout.parse(p.Raw)
+		// 未选择映射列时只返回原始值，其他预览明确报告与实际记录不兼容的格式。
+		if r.layout.Format == "mapped" && len(r.layout.Mapping) == 0 {
+			return p, nil
+		}
+		record, err := r.layout.parseRecord(p.Raw)
+		if err != nil {
+			return Preview{}, err
+		}
+		p.Result = record.Result
 	}
 	return p, nil
 }

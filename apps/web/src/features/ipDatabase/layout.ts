@@ -11,10 +11,17 @@ export const presets: Record<Exclude<Format, 'mapped'>, Mapping> = {
 
 export type SampleFields = Partial<Record<typeof roles[number], string>>;
 
+// 仅八段预设允许省略末尾空 Company，保留原始列号供测试预览使用。
+export function sampleColumns(raw: string, format: Format) {
+  const fields = raw.split('|');
+  if (format === 'asn_8' && fields.length === 7) fields.push('');
+  return fields;
+}
+
 // 演示查询和展示草稿都从原始列取值，保留同名行政层级，按服务端规则忽略占位值。
 export function sampleFields(raw: string, layout: Pick<Draft, 'format' | 'mapping'>): SampleFields {
   const columns = layout.format === 'mapped' ? layout.mapping : presets[layout.format];
-  const fields = raw.split('|');
+  const fields = sampleColumns(raw, layout.format);
   // 预设要求段数匹配，自定义映射只要求所选列存在，避免异常记录的列值错位。
   if (!columns) return {};
   const last = Math.max(...Object.values(columns));

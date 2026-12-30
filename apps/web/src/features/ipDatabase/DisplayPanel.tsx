@@ -50,6 +50,7 @@ export function DisplayPanel({ api, preview, disabled }: PanelProps) {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<DisplaySettings>();
   const [draft, setDraft] = useState<DisplaySettings>();
+  const [conflict, setConflict] = useState<DisplaySettings>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -58,25 +59,54 @@ export function DisplayPanel({ api, preview, disabled }: PanelProps) {
   const changed = saved && draft && (Object.keys(saved) as (keyof DisplaySettings)[])
     .some(key => saved[key] !== draft[key]);
 
-  // 读取或保存都以服务端确认结果为准，冲突时保留草稿供对照。
-  async function sync(next?: DisplaySettings) {
-    if (request.current || disabled || (next && !saved)) return;
+  // 仅在明确加载、无草稿刷新或保存成功后替换本地快照。
+  function accept(settings: DisplaySettings) {
+    setSaved(settings);
+    setDraft(settings);
+    setConflict(undefined);
+    setError('');
+  }
+
+  // 重试仍用用户看到的服务端快照做并发检查，冲突后重新读取只用于对照。
+  async function sync(previous?: DisplaySettings) {
+    if (request.current || disabled) return;
     const controller = new AbortController();
+    const { signal } = controller;
+    let comparing = !previous && !!changed;
     request.current = controller;
     setBusy(true);
     setError('');
     setConfirmed(false);
     try {
-      if (next && saved) await api.saveDisplay(saved, next, controller.signal);
-      const settings = next ?? await api.display(controller.signal);
-      if (controller.signal.aborted) return;
-      setSaved(settings);
-      setDraft(settings);
-      setConfirmed(!!next);
+      if (previous && draft) {
+        try {
+          await api.saveDisplay(previous, draft, signal);
+          if (!signal.aborted) {
+            accept(draft);
+            setConfirmed(true);
+          }
+          return;
+        } catch (err) {
+          if (signal.aborted) return;
+          const response = axios.isAxiosError(err) ? err.response : undefined;
+          if (response?.data?.code === 'busy' ||
+            (response?.data?.code !== 'changed' && response?.status !== 409)) throw err;
+          comparing = true;
+          setConflict(undefined);
+        }
+      }
+      const settings = await api.display(signal);
+      if (signal.aborted) return;
+      if (comparing) {
+        setConflict(settings);
+        setError('');
+      } else {
+        accept(settings);
+      }
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       const code = axios.isAxiosError(err) ? err.response?.data?.code : '';
-      setError(code === 'changed' || code === 'busy' ? code : 'request');
+      setError(comparing ? 'display_read' : code === 'busy' ? 'busy' : 'request');
     } finally {
       if (request.current === controller) {
         request.current = null;
@@ -94,13 +124,14 @@ export function DisplayPanel({ api, preview, disabled }: PanelProps) {
   function edit(change: Partial<DisplaySettings>) {
     if (!draft) return;
     setDraft({ ...draft, ...change });
+    setError('');
     setConfirmed(false);
   }
 
   return <section className={s.panel}>
     <button type="button" className={s.displayHeading} aria-expanded={open} disabled={disabled && !open}
       onClick={() => {
-        if (!open && !saved) void sync();
+        if (!open && !changed && !conflict) void sync();
         setOpen(!open);
       }}>
       <span>{t('ip_database.display_title')}</span>
@@ -110,9 +141,28 @@ export function DisplayPanel({ api, preview, disabled }: PanelProps) {
       <small>{t('ip_database.display_hint')}</small>
       {error && <div className={s.between}>
         <span role="alert">{t('ip_database.error_' + error)}</span>
-        <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void sync()}>
+        {(!changed || error === 'display_read') && !conflict && <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => void sync()}>
           {t('ip_database.refresh')}
-        </Button>
+        </Button>}
+      </div>}
+      {conflict && <div className={s.current}>
+        <span role="alert">{t('ip_database.error_display_conflict')}</span>
+        <small>{t('ip_database.display_server')} — {[
+          ...fields.filter(key => conflict[key]).map(key => t('ip_database.' + key)),
+          t('ip_database.display_' + conflict.style),
+          t('ip_database.display_separator') + ' ' + (conflict.separator.trim() ||
+            t(conflict.separator ? 'ip_database.display_space' : 'ip_database.display_none')),
+          ...(['deduplicate', 'truncate'] as const).map(key =>
+            t('ip_database.display_' + key) + ' ' + t(conflict[key] ? 'common.enabled' : 'common.disabled')),
+        ].join(' / ')}</small>
+        <div className={s.row}>
+          <Button size="sm" variant="secondary" disabled={busy || disabled} onClick={() => accept(conflict)}>
+            {t('ip_database.display_load')}
+          </Button>
+          <Button size="sm" disabled={busy || disabled || !valid} onClick={() => void sync(conflict)}>
+            {t('ip_database.display_retry')}
+          </Button>
+        </div>
       </div>}
       {busy && !draft && <progress className={s.progress} />}
       {draft && <>
@@ -159,8 +209,8 @@ export function DisplayPanel({ api, preview, disabled }: PanelProps) {
             <Button variant="secondary" size="sm" disabled={busy || disabled} onClick={() => edit(defaultDisplay)}>
               {t('ip_database.display_reset')}
             </Button>
-            <Button size="sm" loading={busy} disabled={disabled || !valid || !changed || error === 'changed'}
-              onClick={() => void sync(draft)}>{t('ip_database.apply')}</Button>
+            {!conflict && <Button size="sm" loading={busy} disabled={disabled || !valid || !changed}
+              onClick={() => void sync(saved)}>{t('ip_database.apply')}</Button>}
           </div>
         </div>
       </>}

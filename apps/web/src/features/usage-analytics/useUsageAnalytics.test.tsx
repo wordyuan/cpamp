@@ -261,6 +261,7 @@ describe('useUsageAnalytics request orchestration', () => {
   }
 
   beforeEach(() => {
+    lookup.mockReset();
     selectorError = '';
     credentialTimelineError = '';
     credentialTimelineLoading = false;
@@ -351,6 +352,57 @@ describe('useUsageAnalytics request orchestration', () => {
       await act(async () => latestResult?.setClientIpKeyword('not-found'));
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps cached locations during refresh and retries a failed lookup separately from analytics', async () => {
+    vi.useFakeTimers();
+    try {
+      const ip = '203.0.113.1';
+      const data = {
+        ...emptyAnalyticsResponse, client_ip_locations_deferred: true,
+        client_ip_stats: [{ client_ip: ip, cost: 1, calls: 1 }],
+      } as MonitoringAnalyticsResponse;
+      let lastRefreshedAt = new Date();
+      let serviceBase = 'http://manager.local';
+      useMonitoringAnalyticsMock.mockImplementation(params =>
+        params.include?.client_ip_stats ? { ...resultFor(params), data, lastRefreshedAt, serviceBase } : resultFor(params)
+      );
+      const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      const cached = { [ip]: { region: 'old' } };
+      lookup.mockResolvedValueOnce(cached);
+      await renderHook();
+      await act(async () => latestResult?.setActiveTab('clientIPs'));
+      await tick();
+      expect(latestResult?.clientIPLocations).toEqual(cached);
+      lastRefreshedAt = new Date();
+      await act(async () => latestResult?.setClientIpKeyword('113'));
+      await tick();
+      await act(async () => latestResult?.setActiveTab('trends'));
+      await act(async () => latestResult?.setActiveTab('clientIPs'));
+      expect(latestResult?.clientIPLocations).toEqual(cached);
+      await tick();
+      expect(lookup).toHaveBeenCalledOnce();
+      vi.setSystemTime(Date.now() + 61_000);
+      lastRefreshedAt = new Date();
+      lookup.mockRejectedValueOnce(new Error('lookup failed'));
+      await act(async () => latestResult?.setClientIpKeyword('113.1'));
+      expect(latestResult?.clientIPLocations).toEqual(cached);
+      await tick();
+      expect(latestResult?.clientIPLocations).toEqual(cached);
+      expect(latestResult?.locationError).toBe(true);
+      expect(latestResult?.error).toBeFalsy();
+      const fresh = { [ip]: { region: 'new' } };
+      lookup.mockResolvedValueOnce(fresh);
+      await act(async () => latestResult?.retryLocations());
+      await tick();
+      expect(latestResult?.locationError).toBe(false);
+      expect(latestResult?.clientIPLocations).toEqual(fresh);
+      serviceBase = 'http://other.local';
+      await act(async () => latestResult?.setClientIpKeyword(''));
+      expect(latestResult?.clientIPLocations).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }

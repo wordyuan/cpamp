@@ -59,6 +59,7 @@ type Resolver struct {
 	loaded   [2]bool
 	cache    *lru.Cache[netip.Addr, parsedRegion]
 	warn     sync.Once
+	badRow   sync.Once
 	layout   Layout
 	sample   string
 	loadedAt time.Time
@@ -123,7 +124,14 @@ func (r *Resolver) lookup(addr netip.Addr) parsedRegion {
 		r.warn.Do(func() { log.Printf("ip2region lookup failed: %v", err) })
 		return parsedRegion{}
 	}
-	region := r.layout.parseRecord(raw)
+	region, err := r.layout.parseRecord(raw)
+	if err != nil {
+		// 每个查询器仅告警一次，不记录 IP 或原始数据，也不把格式错误缓存为未命中。
+		r.badRow.Do(func() {
+			log.Printf("ip2region incompatible record: format=%s fields=%d", r.layout.Format, strings.Count(raw, "|")+1)
+		})
+		return parsedRegion{}
+	}
 	r.cache.Add(addr, region)
 	return region
 }
@@ -161,7 +169,7 @@ var presetColumns = map[string]map[string]int{
 	asn8:     {"country": 1, "province": 2, "city": 3, "district": 4, "isp": 5, "asn": 6, "as_org": 7, "company": 8},
 }
 
-// 预设要求段数完全匹配。自定义映射至少使用一个字段，同一列不能承担多个含义。
+// 选库时预设要求样本段数完全匹配。自定义映射至少使用一个字段，同一列不能承担多个含义。
 func (l Layout) valid(count int) bool {
 	if l.Format != "mapped" {
 		return len(l.Mapping) == 0 && ((count == 5 && (l.Format == standard || l.Format == legacy)) ||
@@ -179,19 +187,17 @@ func (l Layout) valid(count int) bool {
 	return len(used) > 0 && len(used) == len(l.Mapping)
 }
 
-// 预览始终使用数据库的完整字段，不受业务展示设置影响。
-func (l Layout) parse(raw string) Result {
-	return l.parseRecord(raw).Result
-}
-
-// 保留空列和原始层级，预览和统计地名按原有规则去重。
-func (l Layout) parseRecord(raw string) parsedRegion {
+// 空记录是正常未命中。已确认的八段库允许个别行省略末尾空 Company，其他列仍须匹配。
+func (l Layout) parseRecord(raw string) (parsedRegion, error) {
 	if raw == "" {
-		return parsedRegion{}
+		return parsedRegion{}, nil
 	}
 	fields := strings.Split(raw, "|")
+	if l.Format == asn8 && len(fields) == 7 {
+		fields = append(fields, "")
+	}
 	if !l.valid(len(fields)) {
-		return parsedRegion{}
+		return parsedRegion{}, ErrFormat
 	}
 	columns := l.Mapping
 	if l.Format != "mapped" {
@@ -241,5 +247,5 @@ func (l Layout) parseRecord(raw string) parsedRegion {
 	if columns["district"] != 0 || columns["township"] != 0 {
 		record.Detail = place.String()
 	}
-	return record
+	return record, nil
 }

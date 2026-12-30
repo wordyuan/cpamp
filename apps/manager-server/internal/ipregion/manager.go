@@ -19,7 +19,7 @@ type Manager struct {
 	op         sync.Mutex
 	mu         sync.RWMutex
 	generation uint64
-	display    DisplaySettings
+	display    DisplaySettings // 初始化后由 mu 保护，写操作另由 op 串行化。
 	active     *Resolver // 官方库独立更新，自定义库按协议覆盖。
 
 	choices   [2]selection
@@ -126,6 +126,9 @@ func (m *Manager) Locate(ip string) (Location, string) {
 func (m *Manager) lookup(ip string) (parsedRegion, DisplaySettings) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil {
+		if m != nil {
+			return parsedRegion{}, m.Display()
+		}
 		return parsedRegion{}, defaultDisplay
 	}
 	addr = addr.Unmap()

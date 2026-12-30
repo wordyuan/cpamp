@@ -17,7 +17,8 @@ func TestIPRegionParse(t *testing.T) {
 		"0|0|0|Provider|US":              {ISP: "Provider", Alpha2Code: "US"},
 		"invalid":                        {},
 	} {
-		if got := (Layout{Format: standard}).parse(raw); got != want || got.DisplayRegion() != want.Region {
+		got, err := (Layout{Format: standard}).parseRecord(raw)
+		if (err != nil) != (raw == "invalid") || got.Result != want || got.DisplayRegion() != want.Region {
 			t.Errorf("parseRegion(%q) = %+v, want %+v", raw, got, want)
 		}
 	}
@@ -28,12 +29,12 @@ func TestMappedNetworkFields(t *testing.T) {
 	layout := Layout{Format: "mapped", Mapping: map[string]int{
 		"country": 1, "province": 3, "city": 4, "district": 5, "township": 6, "longitude": 7, "latitude": 8, "isp": 9,
 	}}
-	got := layout.parse("中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通")
-	if got.Longitude != "117.1" || got.Latitude != "36.7" || got.ISP != "中国联通" || got.Region != "中国 · 山东省 · 济南市" || got.DisplayRegion() != "中国 · 山东省 · 济南市 · 历下区" || got.Alpha2Code != "" || got.ASN != "" {
+	got, err := layout.parseRecord("中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通")
+	if err != nil || got.Longitude != "117.1" || got.Latitude != "36.7" || got.ISP != "中国联通" || got.Region != "中国 · 山东省 · 济南市" || got.DisplayRegion() != "中国 · 山东省 · 济南市 · 历下区" || got.Alpha2Code != "" || got.ASN != "" {
 		t.Fatalf("nine fields: %+v", got)
 	}
 	layout = Layout{Format: "mapped", Mapping: map[string]int{"longitude": 1, "latitude": 2, "alpha2_code": 3, "asn": 4}}
-	if got := layout.parse("0|-22.5000|0|Reserved"); got != (Result{Longitude: "0", Latitude: "-22.5000"}) {
+	if got, err := layout.parseRecord("0|-22.5000|0|Reserved"); err != nil || got.Result != (Result{Longitude: "0", Latitude: "-22.5000"}) {
 		t.Fatalf("coordinates: %+v", got)
 	}
 }
@@ -52,8 +53,8 @@ func TestDisplayRegion(t *testing.T) {
 		{"0|0|0|历下区|0|联通", "", "历下区"},
 		{"0|0|0|0|泉城路街道|联通", "", ""},
 	} {
-		got := (Layout{Format: extended}).parse(tc.raw)
-		if got.Region != tc.group || got.DisplayRegion() != tc.display || got.ISP != "联通" {
+		got, err := (Layout{Format: extended}).parseRecord(tc.raw)
+		if err != nil || got.Region != tc.group || got.DisplayRegion() != tc.display || got.ISP != "联通" {
 			t.Errorf("%q: group %q, display %q, ISP %q", tc.raw, got.Region, got.DisplayRegion(), got.ISP)
 		}
 	}

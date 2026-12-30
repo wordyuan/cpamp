@@ -1153,6 +1153,18 @@ describe('UsageAnalyticsPage', () => {
     );
   });
 
+  it('keeps lookup failures and retries within the IP ranking', () => {
+    const retryLocations = vi.fn();
+    mocks.usageState = { ...createUsageState({ activeTab: 'clientIPs' }), locationError: true, retryLocations };
+    const renderer = renderPage();
+    const panel = renderer.root.findAllByType('section').find(section =>
+      getText(section).includes('usage_analytics.client_ip_rank_title'))!;
+    expect(getText(panel)).toContain('usage_analytics.client_ip_lookup_failed');
+    expect(getText(panel)).toContain('203.0.113.1');
+    clickHostButton(findHostButtonByText(renderer, 'common.retry'));
+    expect(retryLocations).toHaveBeenCalledOnce();
+  });
+
   it('renders both organizations returned for the visible IP', () => {
     mocks.usageState = {
       ...createUsageState({ activeTab: 'clientIPs' }),

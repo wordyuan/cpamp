@@ -64,6 +64,8 @@ The progress bar shows bytes sent by the browser, the percentage sent and upload
 
 The preview defaults to Standard for five fields, Extended for six and the corresponding ASN preset for seven or eight. For other field counts or orders, choose **Custom mapping**. Number columns from 1, counting empty fields. Select at least one column and use each column only once. Test lookups can also show the town, two-letter country code, ASN, AS organization, company, currency, longitude and latitude.
 
+The eight-field preset requires an eight-column upload sample. During lookup it treats a seven-column row as having an empty trailing company. Keep separators for empty intermediate columns to avoid shifting fields. By default, pages show locations through district level, ISP and AS organization. You can enable ASN and company in the display settings.
+
 For `中国|华东|山东省|济南市|历下区|泉城路街道|117.1|36.7|中国联通`, map country to 1, province to 3, city to 4, district to 5, town to 6, longitude to 7, latitude to 8 and ISP to 9. Skip column 2 and leave country code and ASN unmapped.
 
 Persist `ipregion/` in the data directory (default `/data/ipregion/` in Docker) for settings, uploads and official snapshots. Each IP version keeps the latest upload and retains the active file until the switch. Allow space for both files. If a custom database cannot be restored at startup, the service falls back to the official source and displays a warning.
@@ -73,6 +75,8 @@ Docker includes a bundled snapshot. For native deployments, point `CPAMP_IP2REGI
 </details>
 
 ### Client IP filtering and rollback
+
+When downgrading to a release that supports custom databases but does not recognize `asn_8`, the affected IP version falls back to the official database at startup. The server logs a warning and the management page indicates the fallback. Without a usable official database, public IP locations for that version appear as unknown. Before downgrading, you can select the official source or a preset the older release supports.
 
 > [!WARNING]
 > **Run cleanup only when switching back to an upstream image.** Stop Manager Server, back up the data directory and use this fork’s image to remove the client IP index. With a trusted proxy, the index depends on a SQLite function provided by this fork. Upstream versions may fail to write events without it. Upgrading this fork or merging upstream code requires no cleanup.

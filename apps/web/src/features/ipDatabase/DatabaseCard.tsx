@@ -6,7 +6,7 @@ import { Select } from '@/components/ui/Select';
 import { IconArrowUpFromLine, IconTrash2 } from '@/components/ui/icons';
 import { formatFileSize } from '@/utils/format';
 import { roles, type Change, type DatabaseFile, type DatabaseStatus, type Draft, type Format, type Preview, type Source } from './api';
-import { hasCandidate, presets } from './layout';
+import { hasCandidate, presets, sampleColumns } from './layout';
 import s from './IpDatabasePage.module.scss';
 
 export type UploadProgress = { file: File; loaded: number; rate?: number; confirmed?: boolean };
@@ -59,7 +59,7 @@ export function DatabaseCard({ status, draft, busy, processing, upload, sample, 
   const format = showCustom ? draft.format : 'standard_5';
   // 库样本决定可选格式，测试 IP 只替换列值，异常段数不能改变可配置的列号。
   const original = custom?.sample?.split('|') ?? [];
-  const tested = sample?.raw.split('|');
+  const tested = sample && sampleColumns(sample.raw, format);
   const useTest = tested?.length === original.length;
   const fields = useTest ? tested : original;
   const formats: Format[] = [];

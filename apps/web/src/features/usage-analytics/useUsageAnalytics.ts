@@ -386,36 +386,64 @@ export function useUsageAnalytics() {
       resolvedGranularity,
     ]
   );
-  // 仅当后端延迟定位时补查可见行。按地址列表去重请求，搜索切换或刷新后丢弃旧响应。
+  // 每个连接只保留最近两屏的归属地。切回标签和后台刷新时先显示已有值，过期后按需更新。
   const managementKey = useAuthStore((state) => state.managementKey);
-  const visibleIPs = activeTabState === 'clientIPs' && analyticsData?.client_ip_locations_deferred
-    ? adapted.clientIPRows.slice(0, USAGE_RANK_ROW_LIMIT).map((row) => row.clientIp).filter(Boolean)
+  const visibleIPs = analytics.enabled && activeTabState === 'clientIPs' && analyticsData?.client_ip_locations_deferred
+    ? adapted.clientIPRows.slice(0, USAGE_RANK_ROW_LIMIT)
+        .map(row => row.clientIp).filter((ip): ip is string => !!ip)
     : [];
   const locationDelay = clientIpKeyword.trim() ? 100 : 0;
   const batch = visibleIPs.length ? JSON.stringify(visibleIPs) : '';
-  const [clientIPLocations, setClientIPLocations] = useState<Record<string, ClientIPLocation>>();
-  const [locationError, setLocationError] = useState('');
+  const [locationCache, setLocationCache] = useState<{
+    base: string;
+    key: typeof managementKey;
+    entries: Map<string, { value: ClientIPLocation; expires: number }>;
+  }>();
+  const entries = locationCache?.base === analytics.serviceBase && locationCache.key === managementKey
+    ? locationCache.entries : undefined;
+  const clientIPLocations = batch && entries
+    ? Object.fromEntries(visibleIPs.flatMap(ip => {
+        const item = entries.get(ip);
+        return item ? [[ip, item.value] as const] : [];
+      }))
+    : undefined;
+  const [locationError, setLocationError] = useState(false);
+  const [locationRetry, setLocationRetry] = useState(0);
   useEffect(() => {
-    setClientIPLocations(undefined);
-    setLocationError('');
-    if (!batch || !analytics.enabled) return;
+    setLocationError(false);
+    if (!batch) return;
+    const now = Date.now();
+    const visible = JSON.parse(batch) as string[];
+    const ips = visible.filter(ip => (entries?.get(ip)?.expires ?? 0) <= now);
+    if (!ips.length) return;
     const controller = new AbortController();
     const { signal } = controller;
     const timer = setTimeout(async () => {
       try {
         const result = await monitoringAnalyticsApi.getClientIPLocations(
-          analytics.serviceBase, managementKey, JSON.parse(batch), signal
+          analytics.serviceBase, managementKey, ips, signal
         );
-        if (!signal.aborted) setClientIPLocations(result);
-      } catch (error) {
-        if (!signal.aborted) setLocationError(error instanceof Error ? error.message : String(error));
+        if (signal.aborted) return;
+        const next = new Map(entries);
+        const expires = Date.now() + 60_000;
+        for (const ip of ips) {
+          next.delete(ip);
+          next.set(ip, { value: result[ip], expires });
+        }
+        for (const ip of next.keys()) {
+          if (next.size <= USAGE_RANK_ROW_LIMIT * 2) break;
+          if (!visible.includes(ip)) next.delete(ip);
+        }
+        setLocationCache({ base: analytics.serviceBase, key: managementKey, entries: next });
+      } catch {
+        if (!signal.aborted) setLocationError(true);
       }
     }, locationDelay);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [analytics.enabled, analytics.lastRefreshedAt, analytics.serviceBase, batch, locationDelay, managementKey]);
+  }, [analytics.lastRefreshedAt, analytics.serviceBase, batch, entries, locationDelay, locationRetry, managementKey]);
 
   const apiKeyTrendRows = useMemo(
     () => adapted.apiKeyRows.filter((row) => Boolean(getSelectableApiKeyHash(row.apiKeyHash))),
@@ -847,7 +875,7 @@ export function useUsageAnalytics() {
     bounds,
     resolvedGranularity,
     loading: analytics.loading,
-    error: analytics.error || monitoringMetaError || locationError,
+    error: analytics.error || monitoringMetaError,
     enabled: analytics.enabled,
     serviceBase: analytics.serviceBase,
     apiKeyDisplayMap,
@@ -864,6 +892,8 @@ export function useUsageAnalytics() {
     apiKeyRows: adapted.apiKeyRows,
     clientIPRows: adapted.clientIPRows,
     clientIPLocations,
+    locationError,
+    retryLocations: () => setLocationRetry(value => value + 1),
     clientIpKeyword,
     setClientIpKeyword,
     credentialRows: adapted.credentialRows,

@@ -36,6 +36,11 @@ func TestDisplaySettings(t *testing.T) {
 	if m.Generation() != generation+1 || m.override[0].cache.Len() != 1 {
 		t.Fatal("display change must invalidate the overview only")
 	}
+	if invalid, _ := m.Locate("invalid"); invalid.Style != "single" || !invalid.Wrap {
+		t.Fatalf("invalid IP ignored display settings: %+v", invalid)
+	} else if missing, _ := m.Locate("2001:db8::1"); invalid != missing {
+		t.Fatalf("inconsistent empty locations: %+v vs %+v", invalid, missing)
+	}
 	got, group := m.Locate(addr)
 	if group != city || got.Region != "北京市 / 中关村街道" || got.ISP != "" || !got.Wrap || got.Style != "single" || m.Lookup(addr) != before {
 		t.Fatalf("custom: %+v %q", got, group)
@@ -64,7 +69,8 @@ func TestPlaceBoundaries(t *testing.T) {
 		{extended, "|直辖市|直辖市||镇|ISP", [5]string{"", "直辖市", "直辖市", "", "镇"}},
 		{extended, "|||区|区|ISP", [5]string{"", "", "", "区", "区"}},
 	} {
-		if got := (Layout{Format: tc.format}).parseRecord(tc.raw).placeNames(); got != tc.want {
+		record, err := (Layout{Format: tc.format}).parseRecord(tc.raw)
+		if got := record.placeNames(); err != nil || got != tc.want {
 			t.Fatalf("fields %q: got %q, want %q", tc.raw, got, tc.want)
 		}
 	}
@@ -72,7 +78,10 @@ func TestPlaceBoundaries(t *testing.T) {
 
 // 省市同名、三列网络信息重复时可选择保留原值，缺省的公司和 ASN 不出现在业务页面。
 func TestDisplayDuplicates(t *testing.T) {
-	r := (Layout{Format: asn8}).parseRecord("中国|北京市|北京市||Network|AS123|NETWORK|Network")
+	r, err := (Layout{Format: asn8}).parseRecord("中国|北京市|北京市||Network|AS123|NETWORK|Network")
+	if err != nil {
+		t.Fatal(err)
+	}
 	d := defaultDisplay
 	if got := d.location(r); got.ISP != "Network" || got.ASOrg != "" || got.Company != "" || got.ASN != "" {
 		t.Fatalf("default: %+v", got)

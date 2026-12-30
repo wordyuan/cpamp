@@ -3578,6 +3578,10 @@ function UsageAnalyticsPageInner() {
                 />
               </div>
             </div>
+            {usage.locationError && <div role="status" className={styles.panelHeader}>
+              <span>{t('usage_analytics.client_ip_lookup_failed')}</span>
+              <Button size="sm" variant="secondary" onClick={usage.retryLocations}>{t('common.retry')}</Button>
+            </div>}
             <RankTable
               rows={visibleClientIPRows}
               type="clientIP"
