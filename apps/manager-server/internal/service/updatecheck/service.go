@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -37,42 +38,66 @@ type State struct {
 	Releases      map[string]ReleaseInfo `json:"releases"`
 }
 type Status struct {
-	CurrentVersion    string       `json:"current_version"`
-	SourceCommit      string       `json:"source_commit"`
-	ChannelPreference string       `json:"channel_preference"`
-	Channel           string       `json:"channel"`
-	Automatic         bool         `json:"automatic"`
-	State             string       `json:"state"`
-	LastSuccess       time.Time    `json:"last_success_at"`
-	LastError         string       `json:"last_error,omitempty"`
-	Stale             bool         `json:"stale"`
-	Target            *ReleaseInfo `json:"target,omitempty"`
-	UpgradeAction     string       `json:"upgrade_action,omitempty"`
+	CurrentVersion    string        `json:"current_version"`
+	SourceCommit      string        `json:"source_commit"`
+	ChannelPreference string        `json:"channel_preference"`
+	Channel           string        `json:"channel"`
+	Automatic         bool          `json:"automatic"`
+	State             string        `json:"state"`
+	LastSuccess       time.Time     `json:"last_success_at"`
+	LastError         string        `json:"last_error,omitempty"`
+	Stale             bool          `json:"stale"`
+	Target            *ReleaseInfo  `json:"target,omitempty"`
+	UpgradeAction     string        `json:"upgrade_action,omitempty"`
+	V2Feed            *V2FeedStatus `json:"v2_feed,omitempty"`
 }
 type Service struct {
-	mu                sync.Mutex
-	store             Store
-	current, commit   string
-	automatic         bool
-	loaded            bool
-	persistenceFailed bool
-	state             State
-	client            *http.Client
-	indexURL          string
-	releaseURL        func(string) string
-	now               func() time.Time
+	mu                  sync.Mutex
+	store               Store
+	current, commit     string
+	automatic           bool
+	loaded              bool
+	persistenceFailed   bool
+	state               State
+	v2Mu                sync.Mutex
+	v2Loaded            bool
+	v2LoadError         string
+	v2PersistenceFailed bool
+	v2State             V2FeedState
+	v2Checking          atomic.Bool
+	v2WG                sync.WaitGroup
+	v2FetchTimeout      time.Duration
+	client              *http.Client
+	indexURL            string
+	releaseURL          func(string) string
+	v2IndexURL          string
+	v2ReleaseURL        func(string) string
+	now                 func() time.Time
 }
 
 func New(store Store, current, commit string, automatic bool) *Service {
-	return &Service{store: store, current: current, commit: commit, automatic: automatic, now: time.Now, indexURL: IndexURL,
-		releaseURL: func(tag string) string { return Repository + "/releases/download/" + tag + "/release-info.json" },
+	return &Service{
+		store:          store,
+		current:        current,
+		commit:         commit,
+		automatic:      automatic,
+		now:            time.Now,
+		v2State:        defaultV2FeedState(),
+		v2FetchTimeout: defaultV2FetchTimeout,
+		indexURL:       IndexURL,
+		releaseURL:     func(tag string) string { return Repository + "/releases/download/" + tag + "/release-info.json" },
+		v2IndexURL:     V2IndexURL,
+		v2ReleaseURL: func(relPath string) string {
+			return V2Repository + "/" + strings.TrimPrefix(relPath, "/")
+		},
 		client: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			h := req.URL.Host
 			if len(via) >= 5 || req.URL.Scheme != "https" || req.URL.User != nil || (h != "github.com" && h != "release-assets.githubusercontent.com" && h != "objects.githubusercontent.com" && h != "raw.githubusercontent.com") {
 				return errors.New("untrusted update redirect")
 			}
 			return nil
-		}}}
+		}},
+	}
 }
 
 // 加载旧版上游状态及本分支隔离的 GHCR 记录。
@@ -221,21 +246,24 @@ func (s *Service) snapshot() Status {
 }
 func (s *Service) Status(ctx context.Context) (Status, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.load(ctx); err != nil {
+		s.mu.Unlock()
 		return Status{}, err
 	}
-	return s.snapshot(), nil
+	out := s.snapshot()
+	s.mu.Unlock()
+	out.V2Feed = s.v2Status(ctx)
+	return out, nil
 }
 
-// SetChannel 先持久化订阅选择，再立即检查对应来源。
+// SetChannel 保存失败时回滚通道和个性化选择，释放主锁后再处理独立的 V2 订阅。
 func (s *Service) SetChannel(ctx context.Context, p string) (Status, error) {
 	if !ValidPreference(p) {
 		return Status{}, errors.New("invalid channel")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.load(ctx); err != nil {
+		s.mu.Unlock()
 		return Status{}, err
 	}
 	old, selected := s.state.Preference, s.state.Fork.Selected
@@ -246,9 +274,14 @@ func (s *Service) SetChannel(ctx context.Context, p string) (Status, error) {
 	s.state.Preference = p
 	if err := s.save(ctx); err != nil {
 		s.state.Preference, s.state.Fork.Selected = old, selected
+		s.mu.Unlock()
 		return Status{}, err
 	}
-	return s.checkLocked(ctx, true)
+	out, err := s.checkLocked(ctx, true)
+	s.mu.Unlock()
+	s.triggerV2CheckAsync(ctx)
+	out.V2Feed = s.v2Status(ctx)
+	return out, err
 }
 
 // 上游索引及发行信息使用 GitHub 的 JSON 接口。
@@ -292,11 +325,16 @@ func fetchJSON(client *http.Client, req *http.Request, dst any) error {
 // cooldown; channel changes force an immediate check. Failed persistence retains downloaded data in memory.
 func (s *Service) Check(ctx context.Context) (Status, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.load(ctx); err != nil {
+		s.mu.Unlock()
 		return Status{}, err
 	}
-	return s.checkLocked(ctx, false)
+	out, err := s.checkLocked(ctx, false)
+	s.mu.Unlock()
+	// Refresh v2 feed asynchronously so slow v2 network I/O never stalls 1.x checks or locks.
+	s.triggerV2CheckAsync(ctx)
+	out.V2Feed = s.v2Status(ctx)
+	return out, err
 }
 
 // 冷却时间和失败记录只对本次检查的来源生效。

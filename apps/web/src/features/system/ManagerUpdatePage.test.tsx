@@ -2,6 +2,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Select } from '@/components/ui/Select';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { ManagerUpdatePage } from './ManagerUpdatePage';
 import type { ReleaseInfo, UpdateStatus } from './managerUpdateApi';
 
@@ -10,11 +11,15 @@ const mocks = vi.hoisted(() => ({
     status: null as UpdateStatus | null,
     available: true,
     busy: false,
+    v2Busy: false,
     error: false,
+    v2MuteError: false,
     check: vi.fn(),
     setChannel: vi.fn(),
+    setV2Muted: vi.fn(),
   },
   copy: vi.fn(),
+  language: 'en',
 }));
 vi.mock('./ManagerUpdates', () => ({ useManagerUpdates: () => mocks.updates }));
 vi.mock('@/hooks/useHeaderRefresh', () => ({ useHeaderRefresh: vi.fn() }));
@@ -23,7 +28,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string, values?: Record<string, unknown>) =>
       values?.version ? key + ':' + values.version : key,
-    i18n: { language: 'en' },
+    i18n: { language: mocks.language },
   }),
 }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +68,7 @@ beforeEach(() => {
   mocks.updates.error = false;
   mocks.updates.busy = false;
   mocks.copy.mockResolvedValue(true);
+  mocks.language = 'en';
 });
 afterEach(async () => {
   if (renderer) await act(async () => renderer?.unmount());
@@ -91,7 +97,11 @@ describe('ManagerUpdatePage', () => {
     await renderPage();
     expect(steps().props.hidden).toBe(true);
     expect(renderer!.root.findByType('details').props.open).toBeUndefined();
-    expect(text(renderer!.root.findByType('h2'))).toContain('v1.12.11');
+    const heading = renderer!.root.find(
+      (node) => node.type === 'h2' && text(node).includes('v1.12.11')
+    );
+    expect(text(heading)).toContain('v1.12.11');
+    expect(text(renderer!.root)).toContain('v2_migration_notice.card_title');
     await act(async () => {
       button('manager_updates.show_steps').props.onClick();
     });
@@ -216,7 +226,10 @@ describe('ManagerUpdatePage', () => {
       button('manager_updates.show_steps').props.onClick();
     });
     expect(mocks.updates.setChannel).toHaveBeenCalledWith('fork');
-    expect(text(renderer!.root.findByType('h2'))).toContain('manager_updates.fork');
+    const versionHeading = renderer!.root.find(
+      (node) => node.type === 'h2' && node.children.includes(target.release.version)
+    );
+    expect(text(versionHeading)).toContain('manager_updates.fork');
     expect(text(renderer!.root)).toContain('manager_updates.image_page');
     expect(text(renderer!.root)).not.toContain('manager_updates.upstream_warning');
     expect(text(steps())).not.toContain('manager_updates.native');
@@ -333,5 +346,162 @@ describe('ManagerUpdatePage', () => {
     expect(button('manager_updates.check_now').props.disabled).toBe(true);
     expect(renderer!.root.findAllByType('details')).toHaveLength(0);
     expect(renderer!.root.findAllByType('code')).toHaveLength(0);
+  });
+
+  it('always renders the persistent v2 migration guidance card with locale-aware docs links', async () => {
+    mocks.updates.available = false;
+    mocks.updates.status = null;
+    mocks.language = 'en';
+    await renderPage();
+
+    const linksEn = renderer!.root.findAllByType('a');
+    const upgradeEn = linksEn.find((node) =>
+      text(node).includes('v2_migration_notice.upgrade_guide_link')
+    );
+    const legacyEn = linksEn.find((node) =>
+      text(node).includes('v2_migration_notice.legacy_docs_link')
+    );
+    expect(text(renderer!.root)).toContain('v2_migration_notice.card_title');
+    expect(upgradeEn?.props.href).toBe(
+      'https://cpamp-docs.seakee.dev/en/operations/update.html'
+    );
+    expect(upgradeEn?.props.target).toBe('_blank');
+    expect(upgradeEn?.props.rel).toBe('noopener noreferrer');
+    expect(legacyEn?.props.href).toBe('https://cpamp-docs.seakee.dev/v1/en/');
+    expect(legacyEn?.props.target).toBe('_blank');
+    expect(legacyEn?.props.rel).toBe('noopener noreferrer');
+
+    mocks.language = 'zh-TW';
+    await renderPage();
+
+    const linksZh = renderer!.root.findAllByType('a');
+    const upgradeZh = linksZh.find((node) =>
+      text(node).includes('v2_migration_notice.upgrade_guide_link')
+    );
+    const legacyZh = linksZh.find((node) =>
+      text(node).includes('v2_migration_notice.legacy_docs_link')
+    );
+    expect(upgradeZh?.props.href).toBe(
+      'https://cpamp-docs.seakee.dev/operations/update.html'
+    );
+    expect(legacyZh?.props.href).toBe('https://cpamp-docs.seakee.dev/v1/');
+  });
+
+  it('renders dynamic v2 stable changelog summary, release notes link, and mute toggle', async () => {
+    mocks.updates.available = true;
+    mocks.language = 'zh-CN';
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      state: 'up_to_date',
+      v2_feed: {
+        muted: false,
+        state: 'available',
+        stale: false,
+        last_success_at: '2026-12-30T10:00:00Z',
+        release: {
+          version: 'v2.1.0',
+          stage: 'stable',
+          summary: {
+            zh: 'v2.1.0 新增年度回顾与会话洞察。',
+            en: 'v2.1.0 adds annual review and session insights.',
+          },
+          notes: {
+            zh: 'https://github.com/cpamp-hq/cpamp/blob/v2.1.0/docs/release-notes/v2.1.0-zh.md',
+            en: 'https://github.com/cpamp-hq/cpamp/blob/v2.1.0/docs/release-notes/v2.1.0-en.md',
+          },
+          upgrade_guide_url: 'https://cpamp-docs.seakee.dev/operations/update.html',
+          minimum_cpa_version: 'v8.1.29',
+        },
+      },
+    };
+    await renderPage();
+
+    const content = text(renderer!.root);
+    expect(content).toContain('v2.1.0');
+    expect(content).toContain('v2_migration_notice.card_title_version:v2.1.0');
+    expect(content).toContain('v2.1.0 新增年度回顾与会话洞察。');
+    expect(content).toContain('manager_updates.minimum_cpa:v8.1.29');
+    expect(content).not.toContain('manager_updates.show_steps');
+    expect(renderer!.root.findAllByProps({ id: 'manager-upgrade-steps' })).toHaveLength(0);
+
+    const links = renderer!.root.findAllByType('a');
+    const changelogLink = links.find((node) =>
+      text(node).includes('v2_migration_notice.feed_release_notes_link:v2.1.0')
+    );
+    expect(changelogLink?.props.href).toBe(
+      'https://github.com/cpamp-hq/cpamp/blob/v2.1.0/docs/release-notes/v2.1.0-zh.md'
+    );
+    expect(changelogLink?.props.target).toBe('_blank');
+    expect(changelogLink?.props.rel).toBe('noopener noreferrer');
+
+    const toggle = renderer!.root.findByType(ToggleSwitch);
+    expect(toggle.props.checked).toBe(true);
+    await act(async () => {
+      toggle.props.onChange(false);
+    });
+    expect(mocks.updates.setV2Muted).toHaveBeenCalledWith(true);
+  });
+
+  it('falls back to valid v2 documentation links when feed URLs are invalid', async () => {
+    mocks.language = 'zh-CN';
+    const englishNotes =
+      'https://github.com/cpamp-hq/cpamp/blob/v2.1.0/docs/release-notes/v2.1.0-en.md';
+    const v2Release = {
+      version: 'v2.1.0',
+      stage: 'stable' as const,
+      summary: { en: 'Changelog summary.' },
+      notes: { zh: 'javascript:alert(1)', en: englishNotes },
+      upgrade_guide_url: '//example.com/guide',
+    };
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      v2_feed: {
+        muted: false,
+        state: 'available',
+        stale: false,
+        last_success_at: '2026-12-30T10:00:00Z',
+        release: v2Release,
+      },
+    };
+    await renderPage();
+
+    const links = renderer!.root.findAllByType('a');
+    expect(
+      links.find((node) => text(node).includes('v2_migration_notice.upgrade_guide_link'))?.props.href
+    ).toBe('https://cpamp-docs.seakee.dev/operations/update.html');
+    expect(
+      links.find((node) => text(node).includes('v2_migration_notice.feed_release_notes_link'))?.props.href
+    ).toBe(englishNotes);
+
+    v2Release.notes.en = 'data:text/html,notes';
+    await renderPage();
+    expect(text(renderer!.root)).not.toContain('v2_migration_notice.feed_release_notes_link');
+  });
+
+  it('omits upgrade guide links with non-http(s) URLs in both direct and migration views', async () => {
+    const jsGuideRelease = release('v1.12.11');
+    jsGuideRelease.update.upgrade_guide_url = 'javascript:alert(1)';
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      upgrade_action: 'direct',
+      target: jsGuideRelease,
+    };
+    await renderPage();
+    await act(async () => {
+      button('manager_updates.show_steps').props.onClick();
+    });
+    expect(text(steps())).not.toContain('manager_updates.upgrade_guide');
+
+    const migrationRelease = release('v1.12.11');
+    migrationRelease.update.breaking = true;
+    migrationRelease.update.migration_required = true;
+    migrationRelease.update.upgrade_guide_url = 'javascript:alert(1)';
+    mocks.updates.status = {
+      ...mocks.updates.status!,
+      upgrade_action: 'migration_guide',
+      target: migrationRelease,
+    };
+    await renderPage();
+    expect(text(renderer!.root)).not.toContain('manager_updates.migration_guide');
   });
 });

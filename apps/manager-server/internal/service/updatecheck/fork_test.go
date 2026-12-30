@@ -36,6 +36,26 @@ func TestForkVersionOrder(t *testing.T) {
 	}
 }
 
+// 保存失败后必须恢复上次选择，并允许后续检查重新取得主锁。
+func TestSetChannelRestoresForkAndUnlocksOnSaveFailure(t *testing.T) {
+	ctx := context.Background()
+	s := New(&memoryStore{fail: true}, "v1.14.15+wy.1", "", false)
+	if err := s.load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.state.Fork.Selected = true
+	if _, err := s.SetChannel(ctx, "stable"); err == nil {
+		t.Fatal("expected channel persistence error")
+	}
+	if !s.mu.TryLock() {
+		t.Fatal("channel persistence failure left the service locked")
+	}
+	defer s.mu.Unlock()
+	if s.state.Preference != "auto" || !s.state.Fork.Selected {
+		t.Fatalf("lost channel preference after rollback: %s, fork=%v", s.state.Preference, s.state.Fork.Selected)
+	}
+}
+
 func TestForkDiscoveryAndChannelIsolation(t *testing.T) {
 	ctx := context.Background()
 	store := &memoryStore{}

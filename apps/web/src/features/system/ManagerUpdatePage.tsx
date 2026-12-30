@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Select } from '@/components/ui/Select';
 import { SegmentedTabs } from '@/components/ui/SegmentedTabs';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { getV2MigrationDocsLinks } from '@/components/common/v2MigrationNotice';
 import {
   IconArrowUpFromLine,
   IconCheck,
@@ -22,6 +24,7 @@ import {
 } from '@/features/dashboard/versionReleaseLinks';
 import { copyToClipboard } from '@/utils/clipboard';
 import { formatDateTime } from '@/utils/format';
+import { normalizeSafeHttpUrl } from '@/utils/httpUrl';
 import { useManagerUpdates } from './ManagerUpdates';
 import type { ReleaseInfo, UpdateChannel, UpdateStatus } from './managerUpdateApi';
 import styles from './ManagerUpdatePage.module.scss';
@@ -44,7 +47,9 @@ function ReleaseDetails({
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'copy_failed'>('idle');
   const fork = info.release.stage === 'fork';
   const direct = action === 'direct' && !info.update.migration_required && !info.update.breaking;
-  const releaseUrl = buildDashboardVersionReleaseURL('manager', info.release.version);
+  const releaseUrl =
+    normalizeSafeHttpUrl(buildDashboardVersionReleaseURL('manager', info.release.version)) ?? '';
+  const safeUpgradeGuideUrl = normalizeSafeHttpUrl(info.update.upgrade_guide_url);
   const image = info.distribution.docker.image + ':' + info.distribution.docker.version_tag;
   const language = i18n.language.startsWith('zh') ? 'zh' : 'en';
 
@@ -82,17 +87,17 @@ function ReleaseDetails({
               {t(stepsOpen ? 'manager_updates.hide_steps' : 'manager_updates.show_steps')}
               <IconChevronRight size={15} aria-hidden="true" />
             </Button>
-          ) : (
+          ) : safeUpgradeGuideUrl ? (
             <a
               className="btn btn-primary"
-              href={info.update.upgrade_guide_url}
+              href={safeUpgradeGuideUrl}
               target="_blank"
               rel="noopener noreferrer"
             >
               {t('manager_updates.migration_guide')}
               <IconExternalLink size={15} aria-hidden="true" />
             </a>
-          ))}
+          ) : null)}
         {releaseUrl && (
           <a
             className={styles.secondaryLink}
@@ -169,15 +174,17 @@ function ReleaseDetails({
                 <IconExternalLink size={14} aria-hidden="true" />
               </a>
             ) : null}
-            <a
-              className={styles.guideLink}
-              href={info.update.upgrade_guide_url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {t('manager_updates.upgrade_guide')}
-              <IconExternalLink size={14} aria-hidden="true" />
-            </a>
+            {safeUpgradeGuideUrl && (
+              <a
+                className={styles.guideLink}
+                href={safeUpgradeGuideUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('manager_updates.upgrade_guide')}
+                <IconExternalLink size={14} aria-hidden="true" />
+              </a>
+            )}
           </div>
         </section>
       )}
@@ -188,7 +195,8 @@ function ReleaseDetails({
 // 区分当前生效通道与保存的偏好，切换来源只改变检查和提醒。
 export function ManagerUpdatePage() {
   const { t, i18n } = useTranslation();
-  const { status, available, busy, error, check, setChannel } = useManagerUpdates();
+  const { status, available, busy, v2Busy, error, v2MuteError, check, setChannel, setV2Muted } =
+    useManagerUpdates();
   const titleRef = useRef<HTMLHeadingElement>(null);
   useHeaderRefresh(check, available);
   useEffect(() => {
@@ -210,9 +218,13 @@ export function ManagerUpdatePage() {
           : status.state;
   const channel = channels.find((item) => item === status?.channel) ?? 'auto';
   const currentVersion = status?.current_version || t('dashboard.version_unknown');
-  const currentRelease = buildDashboardVersionReleaseURL('manager', status?.current_version);
+  const currentRelease = normalizeSafeHttpUrl(
+    buildDashboardVersionReleaseURL('manager', status?.current_version)
+  );
   const panelVersion = __APP_VERSION__ || t('dashboard.version_unknown');
-  const panelRelease = buildDashboardVersionReleaseURL('manager', __APP_VERSION__);
+  const panelRelease = normalizeSafeHttpUrl(
+    buildDashboardVersionReleaseURL('manager', __APP_VERSION__)
+  );
   const checkedAt = status?.last_success_at && new Date(status.last_success_at);
   const checkedTime =
     checkedAt && Number.isFinite(checkedAt.getTime()) && checkedAt.getUTCFullYear() > 1
@@ -225,6 +237,18 @@ export function ManagerUpdatePage() {
         ? t('manager_updates.auto_effective', { channel: t('manager_updates.' + channel) })
         : t('manager_updates.' + value),
   }));
+  const migrationLinks = getV2MigrationDocsLinks(i18n.language);
+  const v2Feed = available ? status?.v2_feed : undefined;
+  const v2Release = v2Feed?.state === 'available' ? v2Feed.release : undefined;
+  const v2Cached = v2Release && (error || v2Feed?.stale || v2Feed?.last_error);
+  const language = i18n.language.startsWith('zh') ? 'zh' : 'en';
+  const v2Summary = v2Release
+    ? v2Release.summary[language] || v2Release.summary.en || ''
+    : '';
+  const v2GuideUrl =
+    normalizeSafeHttpUrl(v2Release?.upgrade_guide_url) ?? migrationLinks.upgradeGuide;
+  const v2NotesUrl =
+    normalizeSafeHttpUrl(v2Release?.notes[language]) ?? normalizeSafeHttpUrl(v2Release?.notes.en);
 
   return (
     <div className={styles.page}>
@@ -354,6 +378,80 @@ export function ManagerUpdatePage() {
         </dl>
       </Card>
 
+      <Card className={styles.migrationCard}>
+        <div className={styles.migrationHeader}>
+          <span className={styles.migrationIcon} aria-hidden="true">
+            <IconInfo size={20} />
+          </span>
+          <div className={styles.migrationHeading}>
+            <span className={styles.migrationBadge}>
+              {v2Release ? v2Release.version : t('v2_migration_notice.badge')}
+            </span>
+            <h2 className={styles.migrationTitle}>
+              {v2Release
+                ? t('v2_migration_notice.card_title_version', { version: v2Release.version })
+                : t('v2_migration_notice.card_title')}
+            </h2>
+          </div>
+        </div>
+        {v2Release && v2Summary ? (
+          <div className={styles.migrationReleaseNotes}>
+            <p className={styles.migrationReleaseLabel}>
+              {t(
+                v2Cached
+                  ? 'v2_migration_notice.feed_cached_summary_label'
+                  : 'v2_migration_notice.feed_release_summary_label',
+                { version: v2Release.version }
+              )}
+            </p>
+            <p className={styles.migrationReleaseSummary}>{v2Summary}</p>
+            {v2Release.minimum_cpa_version && (
+              <p className={styles.migrationReleaseMeta}>
+                {t('manager_updates.minimum_cpa', { version: v2Release.minimum_cpa_version })}
+              </p>
+            )}
+          </div>
+        ) : (
+          <p className={styles.migrationSummary}>{t('v2_migration_notice.card_summary')}</p>
+        )}
+        <ul className={styles.migrationList}>
+          <li>{t('v2_migration_notice.card_point_v2_ga')}</li>
+          <li>{t('v2_migration_notice.card_point_maintenance_window')}</li>
+          <li>{t('v2_migration_notice.card_point_management_api')}</li>
+        </ul>
+        <div className={styles.actions}>
+          <a
+            className="btn btn-primary"
+            href={v2GuideUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('v2_migration_notice.upgrade_guide_link')}
+            <IconExternalLink size={15} aria-hidden="true" />
+          </a>
+          {v2Release && v2NotesUrl && (
+            <a
+              className={styles.secondaryLink}
+              href={v2NotesUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t('v2_migration_notice.feed_release_notes_link', { version: v2Release.version })}
+              <IconExternalLink size={14} aria-hidden="true" />
+            </a>
+          )}
+          <a
+            className={styles.secondaryLink}
+            href={migrationLinks.legacyDocs}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t('v2_migration_notice.legacy_docs_link')}
+            <IconExternalLink size={14} aria-hidden="true" />
+          </a>
+        </div>
+      </Card>
+
       {available && status && (
         <details className={styles.settings}>
           <summary>
@@ -380,6 +478,27 @@ export function ManagerUpdatePage() {
               className={styles.channelSelect}
             />
           </div>
+          {v2Feed && (
+            <div className={styles.settingBody}>
+              <div>
+                <p className={styles.settingLabel}>{t('v2_migration_notice.feed_setting_title')}</p>
+                <p className={styles.settingDescription}>
+                  {t('v2_migration_notice.feed_setting_hint')}
+                </p>
+                {v2MuteError && (
+                  <p className={styles.settingDescription} role="status">
+                    {t('v2_migration_notice.feed_setting_error')}
+                  </p>
+                )}
+              </div>
+              <ToggleSwitch
+                checked={!v2Feed.muted}
+                disabled={v2Busy}
+                onChange={(enabled) => void setV2Muted(!enabled)}
+                ariaLabel={t('v2_migration_notice.feed_setting_title')}
+              />
+            </div>
+          )}
           <p className={styles.settingDescription}>
             {t(status.automatic ? 'manager_updates.automatic_on' : 'manager_updates.automatic_off')}
           </p>

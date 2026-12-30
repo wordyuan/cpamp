@@ -231,14 +231,17 @@ export const useAuthStore = create<AuthStoreState>()(
 
           set({
             apiBase: resolvedBase,
-            managementKey: resolvedKey,
+            managementKey: resolvedBase ? resolvedKey : '',
             rememberPassword: resolvedRememberPassword,
             sessionMode: options?.expectedMode ?? sessionMode,
             sessionPanelBase: normalizeApiBase(
               options?.expectedPanelBase || get().sessionPanelBase
             ),
           });
-          apiClient.setConfig({ apiBase: resolvedBase, managementKey: resolvedKey });
+          apiClient.setConfig({
+            apiBase: resolvedBase,
+            managementKey: resolvedBase ? resolvedKey : '',
+          });
 
           if (wasLoggedIn && resolvedBase && resolvedKey) {
             const isLegacyRestore = pendingLegacyAuthSnapshot !== null;
@@ -369,6 +372,16 @@ export const useAuthStore = create<AuthStoreState>()(
           return result;
         };
 
+        if (!apiBase) {
+          const error = new Error('Invalid API base');
+          set({
+            connectionStatus: 'error',
+            connectionError: error.message,
+            supportsPlugin: false,
+          });
+          throw error;
+        }
+
         try {
           set({
             connectionStatus: 'connecting',
@@ -461,14 +474,15 @@ export const useAuthStore = create<AuthStoreState>()(
       // 检查认证状态
       checkAuth: async () => {
         const { managementKey, apiBase } = get();
+        const normalizedApiBase = normalizeApiBase(apiBase);
 
-        if (!managementKey || !apiBase) {
+        if (!managementKey || !normalizedApiBase) {
           return false;
         }
 
         try {
           // 重新配置客户端
-          apiClient.setConfig({ apiBase, managementKey });
+          apiClient.setConfig({ apiBase: normalizedApiBase, managementKey });
           set({
             supportsPlugin: false,
             serverVersion: null,

@@ -34,6 +34,7 @@ import type {
 import { buildUsageDetailsFromAnalyticsEvents } from '@/features/monitoring/model/analyticsAdapters';
 import { calculateCost } from '@/utils/usage';
 import { formatActionLabel } from '@/features/monitoring/model/codexInspectionPresentation';
+import { DEFAULT_PLUGIN_STORE_SOURCE_URL } from '@/features/plugins/pluginResources';
 import type { AuthFileItem, AuthFilesResponse } from '@/types/authFile';
 import type { PluginListResponse, PluginStoreResponse } from '@/types/plugin';
 import type {
@@ -1439,14 +1440,14 @@ const demoPlugins: PluginListResponse = {
 const demoPluginStore: PluginStoreResponse = {
   pluginsEnabled: true,
   pluginsDir: 'plugins',
-  sources: [{ id: 'official', name: 'official', url: 'https://plugins.example.com/index.json' }],
+  sources: [{ id: 'official', name: 'official', url: DEFAULT_PLUGIN_STORE_SOURCE_URL }],
   sourceErrors: [],
   plugins: [
     {
       storeId: 'official/request-insights',
       sourceId: 'official',
       sourceName: 'official',
-      sourceUrl: 'https://plugins.example.com/index.json',
+      sourceUrl: DEFAULT_PLUGIN_STORE_SOURCE_URL,
       id: 'request-insights',
       name: 'Request Insights',
       description: 'Adds a focused request-analysis workspace.',
@@ -1474,7 +1475,7 @@ const demoPluginStore: PluginStoreResponse = {
       storeId: 'official/routing-lab',
       sourceId: 'official',
       sourceName: 'official',
-      sourceUrl: 'https://plugins.example.com/index.json',
+      sourceUrl: DEFAULT_PLUGIN_STORE_SOURCE_URL,
       id: 'routing-lab',
       name: 'Routing Lab',
       description: 'Experiments with routing policy previews.',
