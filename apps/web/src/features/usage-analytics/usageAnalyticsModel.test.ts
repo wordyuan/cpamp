@@ -223,7 +223,7 @@ describe('usage analytics request model', () => {
       summary: true,
       summary_profile: 'compact',
       client_ip_stats: true,
-      client_ip_location_limit: 8,
+      client_ip_location_limit: -1,
       granularity: 'day',
     });
     expect(buildUsageAnalyticsInclude('credentials', 'day')).toEqual({

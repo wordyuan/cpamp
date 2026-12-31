@@ -341,17 +341,71 @@ describe('useUsageAnalytics request orchestration', () => {
       await renderHook();
       await act(async () => latestResult?.setActiveTab('clientIPs'));
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      expect(lookup.mock.calls[0][2]).toEqual(Array.from({ length: 8 }, (_, i) => '203.0.113.' + (12 - i)));
-      lookup.mockResolvedValueOnce({ '203.0.113.3': { company: 'Example Ltd' } });
-      await act(async () => latestResult?.setClientIpKeyword('113.3'));
+      expect(lookup.mock.calls[0][2]).toEqual(Array.from({ length: 10 }, (_, i) => '203.0.113.' + (12 - i)));
+      lookup.mockResolvedValueOnce({ '203.0.113.2': { company: 'Example Ltd' } });
+      await act(async () => latestResult?.setClientIpKeyword('113.2'));
       expect(lookup.mock.calls[0][3].aborted).toBe(true);
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
-      expect(lookup.mock.calls[1][2]).toEqual(['203.0.113.3']);
+      expect(lookup.mock.calls[1][2]).toEqual(['203.0.113.2']);
       await act(async () => finish({ '203.0.113.12': { region: 'old' } }));
-      expect(latestResult?.clientIPLocations).toEqual({ '203.0.113.3': { company: 'Example Ltd' } });
+      expect(latestResult?.clientIPLocations).toEqual({ '203.0.113.2': { company: 'Example Ltd' } });
       await act(async () => latestResult?.setClientIpKeyword('not-found'));
       await act(async () => { await vi.advanceTimersByTimeAsync(150); });
       expect(lookup).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('pages IPs by cost and looks up only uncached addresses on the displayed page', async () => {
+    vi.useFakeTimers();
+    try {
+      const ips = Array.from({ length: 21 }, (_, index) => `203.0.113.${21 - index}`);
+      const data = {
+        ...emptyAnalyticsResponse,
+        client_ip_locations_deferred: true,
+        client_ip_stats: [...ips, ''].map((ip, index) => ({
+          client_ip: ip,
+          cost: 22 - index,
+          calls: 1,
+        })),
+      } as MonitoringAnalyticsResponse;
+      useMonitoringAnalyticsMock.mockImplementation((params) =>
+        params.include?.client_ip_stats ? { ...resultFor(params), data } : resultFor(params)
+      );
+      lookup.mockImplementation(async (_base, _key, batch: string[]) =>
+        Object.fromEntries(batch.map((ip) => [ip, { region: ip }]))
+      );
+      const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(150); });
+      await renderHook();
+      await act(async () => latestResult?.setActiveTab('clientIPs'));
+      await tick();
+      expect(lookup.mock.calls[0][2]).toEqual(ips.slice(0, 10));
+      await act(async () => latestResult?.setSelectedClientIp(ips[1]));
+      await act(async () => latestResult?.setClientIPPage(3));
+      await tick();
+      expect(latestResult?.clientIPCount).toBe(22);
+      expect(latestResult?.clientIPPagination.pageItems.map((row) => row.clientIp)).toEqual([
+        ...ips.slice(20),
+        '',
+      ]);
+      expect(latestResult?.selectedClientIP?.clientIp).toBe(ips[20]);
+      expect(lookup.mock.calls[1][2]).toEqual(ips.slice(20));
+
+      await act(async () => latestResult?.setClientIpKeyword('113.1'));
+      await tick();
+      expect(latestResult?.clientIPPagination.currentPage).toBe(1);
+      expect(latestResult?.clientIPCount).toBe(11);
+      expect(lookup.mock.calls[2][2]).toEqual(['203.0.113.11', '203.0.113.10']);
+      await act(async () => latestResult?.setClientIpKeyword(''));
+      await tick();
+      expect(lookup).toHaveBeenCalledTimes(3);
+      await act(async () => latestResult?.setClientIPPage(2));
+      await act(async () => latestResult?.setClientIPPageSize(20));
+      await tick();
+      expect(latestResult?.clientIPPagination.currentPage).toBe(1);
+      expect(latestResult?.clientIPPagination.pageItems).toHaveLength(20);
+      expect(lookup.mock.calls[3][2]).toEqual(ips.slice(12, 20));
     } finally {
       vi.useRealTimers();
     }

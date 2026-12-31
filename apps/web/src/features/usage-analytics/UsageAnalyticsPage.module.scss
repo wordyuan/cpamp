@@ -1192,6 +1192,14 @@
   }
 }
 
+.ipPagination {
+  --monitor-surface: var(--usage-surface);
+  --monitor-surface-elevated: var(--usage-muted-surface);
+  --monitor-ink: var(--usage-text);
+  --monitor-muted: var(--usage-muted);
+  --monitor-line: var(--usage-border);
+}
+
 .ipRankHeader {
   align-items: center;
   flex-wrap: wrap;

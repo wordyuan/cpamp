@@ -42,6 +42,7 @@ import {
   IconTrendingUp,
   IconX,
 } from '@/components/ui/icons';
+import { PaginationControls } from '@/features/monitoring/components/MonitoringShared';
 import { useNotificationStore, useThemeStore } from '@/stores';
 import { copyToClipboard } from '@/utils/clipboard';
 import { formatCompactUsd } from '@/utils/usage';
@@ -70,6 +71,7 @@ import {
   UNAVAILABLE_COST_DISPLAY,
   USAGE_ANALYTICS_TABS,
   USAGE_RANK_ROW_LIMIT,
+  CLIENT_IP_PAGE_SIZES,
   clientIPLocation,
   USAGE_HEATMAP_METRICS,
   USAGE_HEATMAP_SCALE_MODES,
@@ -2734,20 +2736,15 @@ function UsageAnalyticsPageInner() {
         });
   const visibleModelRows = showAllModels ? usage.modelRows : usage.modelRows.slice(0, rankRowLimit);
   const visibleApiKeyRows = usage.apiKeyRows.slice(0, rankRowLimit);
-  // 按原 IP 关联归属地，筛选改变排序后仍能准确对应当前行。
-  const visibleClientIPRows = usage.clientIPRows.slice(0, rankRowLimit).map((row) => {
+  // 仅给当前页关联归属地，汇总和排行标题仍使用筛选后的 IP 总数。
+  const { clientIPPagination, clientIPCount } = usage;
+  const visibleClientIPRows = clientIPPagination.pageItems.map((row) => {
     const location = row.clientIp && usage.clientIPLocations?.[row.clientIp];
     return location ? { ...row, ...clientIPLocation(location) } : row;
   });
-  const clientIPRankContext =
-    usage.clientIPRows.length > rankRowLimit
-      ? t('usage_analytics.client_ip_rank_context_top', {
-          limit: rankRowLimit,
-          total: usage.clientIPRows.length,
-        })
-      : t('usage_analytics.client_ip_rank_context_total', {
-          total: usage.clientIPRows.length,
-        });
+  const clientIPRankContext = t('usage_analytics.client_ip_rank_context_total', {
+    total: clientIPCount,
+  });
   const visibleCredentialRows = usage.credentialRows.slice(0, credentialRankRowLimit);
   const selectedModelKeyDistribution = useMemo(
     () =>
@@ -2885,18 +2882,16 @@ function UsageAnalyticsPageInner() {
     () =>
       buildUsageEntitySummaryCards({
         activeAccent: 'teal',
-        activeCount: usage.clientIPRows.length,
+        activeCount: clientIPCount,
         activeIcon: 'clientIP',
         activeLabel: t('usage_analytics.active_client_ips'),
-        activeMeta: t('usage_analytics.client_ip_rank_context_total', {
-          total: usage.clientIPRows.length,
-        }),
+        activeMeta: clientIPRankContext,
         locale: i18n.language,
         pricingUnavailable,
         summary: usage.summary,
         t,
       }),
-    [i18n.language, pricingUnavailable, t, usage.clientIPRows.length, usage.summary]
+    [clientIPCount, clientIPRankContext, i18n.language, pricingUnavailable, t, usage.summary]
   );
   const heatmapSummaryCards = useMemo(
     () =>
@@ -3584,10 +3579,27 @@ function UsageAnalyticsPageInner() {
             </div>}
             <RankTable
               rows={visibleClientIPRows}
+              startRank={clientIPPagination.startItem}
               type="clientIP"
               selectedId={usage.selectedClientIP?.clientIp ?? usage.selectedClientIP?.id}
               onSelect={(row) => usage.setSelectedClientIp(row.clientIp ?? '')}
             />
+            {clientIPCount > CLIENT_IP_PAGE_SIZES[0] && (
+              <div className={styles.ipPagination}>
+                <PaginationControls
+                  count={clientIPCount}
+                  currentPage={clientIPPagination.currentPage}
+                  totalPages={clientIPPagination.totalPages}
+                  startItem={clientIPPagination.startItem}
+                  endItem={clientIPPagination.endItem}
+                  pageSize={usage.clientIPPageSize}
+                  pageSizeOptions={CLIENT_IP_PAGE_SIZES}
+                  onPageChange={usage.setClientIPPage}
+                  onPageSizeChange={usage.setClientIPPageSize}
+                  t={t}
+                />
+              </div>
+            )}
           </section>
           {usage.selectedClientIP ? (
             <DetailPanel
@@ -3980,15 +3992,17 @@ function DrilldownPreviewPanel({ rows, locale }: { rows: UsageDrilldownEvent[]; 
   );
 }
 
-// 客户端 IP 排行在地名旁保留运营商标签，所属组织和归属机构有值时分别展示。
+// 分页排行沿用筛选后的全局名次，其他排行从第一名开始。
 function RankTable({
   rows,
+  startRank = 1,
   type,
   selectedId,
   onSelect,
   onCopyApiKey,
 }: {
   rows: UsageRankRow[];
+  startRank?: number;
   type: 'model' | 'apiKey' | 'clientIP' | 'credential';
   selectedId?: string;
   onSelect: (row: UsageRankRow) => void;
@@ -4052,7 +4066,7 @@ function RankTable({
                 className={active ? styles.selectedRow : ''}
                 onClick={() => onSelect(row)}
               >
-                <td>{index + 1}</td>
+                <td>{startRank + index}</td>
                 <td>
                   <span className={styles.entityCell}>
                     {type === 'apiKey' ? (

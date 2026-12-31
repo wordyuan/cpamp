@@ -5,6 +5,7 @@ import { useUsageData } from '@/features/monitoring/hooks/useUsageData';
 import { buildApiKeyDisplayMap } from '@/features/monitoring/model/apiKeys';
 import { buildMonitoringAuthMetaMap } from '@/features/monitoring/model/authMeta';
 import { readString } from '@/features/monitoring/model/base';
+import { buildPaginationState } from '@/features/monitoring/model/monitoringCenterPageModel';
 import type { MonitoringChannelMeta } from '@/features/monitoring/model/types';
 import { loadMonitoringMetaPayload } from '@/features/monitoring/services/monitoringMetaService';
 import { monitoringAnalyticsApi, type ClientIPLocation } from '@/services/api/usageService';
@@ -41,7 +42,7 @@ import {
   getUsageRangeBounds,
   resolveUsageGranularity,
   USAGE_ANALYTICS_DEFAULT_FILTERS,
-  USAGE_RANK_ROW_LIMIT,
+  CLIENT_IP_PAGE_SIZES,
   type UsageMatrixDimension,
   type UsageMatrixMetricKey,
   type UsageTrendMetricKey,
@@ -119,6 +120,8 @@ export function useUsageAnalytics() {
   const [selectedCredentialId, setSelectedCredentialId] = useState('');
   const [selectedClientIp, setSelectedClientIp] = useState<string | null>(null);
   const [clientIpKeyword, setClientIpKeyword] = useState('');
+  const [clientIPPage, setClientIPPage] = useState(1);
+  const [clientIPPageSize, setClientIPPageSize] = useState<number>(CLIENT_IP_PAGE_SIZES[0]);
   const [trendMetric, setTrendMetric] = useState<UsageTrendMetricKey>('requestCount');
   const [matrixDimension, setMatrixDimension] = useState<UsageMatrixDimension>('apiKeyModel');
   const [matrixMetric, setMatrixMetric] = useState<UsageMatrixMetricKey>('requestCount');
@@ -386,14 +389,20 @@ export function useUsageAnalytics() {
       resolvedGranularity,
     ]
   );
-  // 每个连接只保留最近两屏的归属地。切回标签和后台刷新时先显示已有值，过期后按需更新。
+  // 先筛选并按费用排序，再让排行、归属地查询和选中明细共用同一页。
+  const clientIPPagination = buildPaginationState(
+    adapted.clientIPRows,
+    clientIPPage,
+    clientIPPageSize
+  );
   const managementKey = useAuthStore((state) => state.managementKey);
-  const visibleIPs = analytics.enabled && activeTabState === 'clientIPs' && analyticsData?.client_ip_locations_deferred
-    ? adapted.clientIPRows.slice(0, USAGE_RANK_ROW_LIMIT)
-        .map(row => row.clientIp).filter((ip): ip is string => !!ip)
-    : [];
+  const visibleIPs =
+    analytics.enabled && activeTabState === 'clientIPs' && analyticsData?.client_ip_locations_deferred
+      ? clientIPPagination.pageItems.map((row) => row.clientIp).filter((ip): ip is string => !!ip)
+      : [];
   const locationDelay = clientIpKeyword.trim() ? 100 : 0;
   const batch = visibleIPs.length ? JSON.stringify(visibleIPs) : '';
+  // 同一连接下复用归属地，翻页时只补查当前页缺失或过期的地址。
   const [locationCache, setLocationCache] = useState<{
     base: string;
     key: typeof managementKey;
@@ -431,7 +440,7 @@ export function useUsageAnalytics() {
           next.set(ip, { value: result[ip], expires });
         }
         for (const ip of next.keys()) {
-          if (next.size <= USAGE_RANK_ROW_LIMIT * 2) break;
+          if (next.size <= clientIPPageSize * 2) break;
           if (!visible.includes(ip)) next.delete(ip);
         }
         setLocationCache({ base: analytics.serviceBase, key: managementKey, entries: next });
@@ -443,7 +452,16 @@ export function useUsageAnalytics() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [analytics.lastRefreshedAt, analytics.serviceBase, batch, entries, locationDelay, locationRetry, managementKey]);
+  }, [
+    analytics.lastRefreshedAt,
+    analytics.serviceBase,
+    batch,
+    clientIPPageSize,
+    entries,
+    locationDelay,
+    locationRetry,
+    managementKey,
+  ]);
 
   const apiKeyTrendRows = useMemo(
     () => adapted.apiKeyRows.filter((row) => Boolean(getSelectableApiKeyHash(row.apiKeyHash))),
@@ -563,10 +581,8 @@ export function useUsageAnalytics() {
     adapted.credentialRows[0] ??
     null;
   const selectedClientIP =
-    (selectedClientIp !== null
-      ? adapted.clientIPRows.find((row) => (row.clientIp ?? '') === selectedClientIp)
-      : undefined) ??
-    adapted.clientIPRows[0] ??
+    clientIPPagination.pageItems.find((row) => row.clientIp === selectedClientIp) ??
+    clientIPPagination.pageItems[0] ??
     null;
 
   const modelTrendSeries = useMemo(
@@ -779,6 +795,7 @@ export function useUsageAnalytics() {
       adapted.summary,
     ]
   );
+  // 范围或筛选条件变化后从第一页展示新排行，后台刷新则保留当前页。
   const setFilters = useCallback((patch: Partial<UsageAnalyticsFiltersState>) => {
     setFiltersState((current) => {
       const next = {
@@ -792,18 +809,22 @@ export function useUsageAnalytics() {
       return next;
     });
     setSelectedBucketMs(null);
+    setClientIPPage(1);
     setSelectedHeatmapDateKey(USAGE_HEATMAP_ALL_DATES_KEY);
     setSelectedHeatmapCell(null);
   }, []);
 
+  // 恢复默认筛选后，IP 排行和明细回到新结果的第一页。
   const resetFilters = useCallback(() => {
     setFiltersState(USAGE_ANALYTICS_DEFAULT_FILTERS);
     writeUsageAnalyticsUiState({ filters: USAGE_ANALYTICS_DEFAULT_FILTERS });
     setSelectedBucketMs(null);
+    setClientIPPage(1);
     setSelectedHeatmapDateKey(USAGE_HEATMAP_ALL_DATES_KEY);
     setSelectedHeatmapCell(null);
   }, []);
 
+  // 移除单个筛选条件也可能改变 IP 排序，重新从第一页展示。
   const clearFilter = useCallback((key: UsageSelectedFilterKey) => {
     setFiltersState((current) => {
       const next = {
@@ -814,6 +835,7 @@ export function useUsageAnalytics() {
       return next;
     });
     setSelectedBucketMs(null);
+    setClientIPPage(1);
     setSelectedHeatmapDateKey(USAGE_HEATMAP_ALL_DATES_KEY);
     setSelectedHeatmapCell(null);
   }, []);
@@ -890,12 +912,24 @@ export function useUsageAnalytics() {
     timeline: adapted.timeline,
     modelRows: adapted.modelRows,
     apiKeyRows: adapted.apiKeyRows,
-    clientIPRows: adapted.clientIPRows,
+    clientIPCount: adapted.clientIPRows.length,
+    clientIPPagination,
+    clientIPPageSize,
+    setClientIPPage,
+    // 改变每页条数后从第一页开始，避免沿用旧页码跳过结果。
+    setClientIPPageSize: (size: number) => {
+      setClientIPPageSize(size);
+      setClientIPPage(1);
+    },
     clientIPLocations,
     locationError,
     retryLocations: () => setLocationRetry(value => value + 1),
     clientIpKeyword,
-    setClientIpKeyword,
+    // 关键词匹配整个排行，搜索和清空搜索均回到第一页。
+    setClientIpKeyword: (keyword: string) => {
+      setClientIpKeyword(keyword);
+      setClientIPPage(1);
+    },
     credentialRows: adapted.credentialRows,
     allCredentialRows: adapted.credentialRows,
     providerRows: adapted.providerRows,

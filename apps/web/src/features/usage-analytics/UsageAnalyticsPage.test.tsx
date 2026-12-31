@@ -15,7 +15,10 @@ import {
 } from './usageAnalyticsModel';
 import { buildAnalyticsFilters } from '@/features/monitoring/model/analyticsAdapters';
 import { getDefaultMonitoringCenterUiState } from '@/features/monitoring/monitoringCenterUiState';
-import { buildMonitoringInitialStateFromQuery } from '@/features/monitoring/model/monitoringCenterPageModel';
+import {
+  buildMonitoringInitialStateFromQuery,
+  buildPaginationState,
+} from '@/features/monitoring/model/monitoringCenterPageModel';
 import { UsageAnalyticsPage } from './UsageAnalyticsPage';
 
 const { mocks } = vi.hoisted(() => ({
@@ -292,7 +295,11 @@ const createUsageState = (overrides: Record<string, unknown> = {}) => {
     timeline: [point],
     modelRows: [modelRow],
     apiKeyRows: [apiKeyRow],
-    clientIPRows: [clientIPRow, unknownClientIPRow],
+    clientIPCount: 2,
+    clientIPPagination: buildPaginationState([clientIPRow, unknownClientIPRow], 1, 10),
+    clientIPPageSize: 10,
+    setClientIPPage: vi.fn(),
+    setClientIPPageSize: vi.fn(),
     clientIpKeyword: '',
     setClientIpKeyword: vi.fn(),
     credentialRows: [credentialRow],
@@ -1122,8 +1129,8 @@ describe('UsageAnalyticsPage', () => {
 
   it('renders the Client IP tab with per-IP ranking and monitoring drilldown', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
-    usageState.clientIPRows[0].isp = '中国电信';
-    usageState.clientIPRows[0].asOrg = 'CHINANET Backbone';
+    usageState.clientIPPagination.pageItems[0].isp = '中国电信';
+    usageState.clientIPPagination.pageItems[0].asOrg = 'CHINANET Backbone';
     mocks.usageState = usageState;
     const renderer = renderPage();
     const text = getText(renderer.root);
@@ -1153,6 +1160,30 @@ describe('UsageAnalyticsPage', () => {
     );
   });
 
+  it('continues the IP ranking on the last page and shows the full filtered count', () => {
+    const rows = Array.from({ length: 12 }, (_, index) => {
+      const ip = `203.0.113.${index + 1}`;
+      return createRankRow({ id: ip, label: ip, clientIp: ip });
+    });
+    const usageState = createUsageState({
+      activeTab: 'clientIPs',
+      clientIPCount: rows.length,
+      clientIPPagination: buildPaginationState(rows, 2, 10),
+      selectedClientIP: rows[10],
+    });
+    mocks.usageState = usageState;
+    const renderer = renderPage();
+    const pageRows = renderer.root.findAllByType('tbody')[0].findAllByType('tr');
+    expect(pageRows.map((row) => getText(row.findAllByType('td')[0]))).toEqual(['11', '12']);
+    expect(getText(pageRows[0])).toContain('203.0.113.11');
+    expect(mocks.translationCalls).toContainEqual([
+      'usage_analytics.client_ip_rank_context_total',
+      { total: 12 },
+    ]);
+    clickHostButton(findHostButtonByText(renderer, 'monitoring.pagination_prev'));
+    expect(usageState.setClientIPPage).toHaveBeenCalledWith(1);
+  });
+
   it('keeps lookup failures and retries within the IP ranking', () => {
     const retryLocations = vi.fn();
     mocks.usageState = { ...createUsageState({ activeTab: 'clientIPs' }), locationError: true, retryLocations };
@@ -1176,7 +1207,7 @@ describe('UsageAnalyticsPage', () => {
 
   it('shows the organization without an ISP or a tooltip', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
-    usageState.clientIPRows[0].asOrg = 'Example Network';
+    usageState.clientIPPagination.pageItems[0].asOrg = 'Example Network';
     mocks.usageState = usageState;
     const cell = renderPage().root.findAllByType('tbody')[0].findAllByType('tr')[0].findAllByType('td')[2];
     expect(getText(cell)).toContain('Example Network');
@@ -1193,7 +1224,7 @@ describe('UsageAnalyticsPage', () => {
 
   it('localizes local addresses and missing offline locations in the IP column', () => {
     const usageState = createUsageState({ activeTab: 'clientIPs' });
-    usageState.clientIPRows[0].region = 'local';
+    usageState.clientIPPagination.pageItems[0].region = 'local';
     mocks.usageState = usageState;
     const renderer = renderPage();
     const rows = renderer.root.findAllByType('tbody')[0].findAllByType('tr');

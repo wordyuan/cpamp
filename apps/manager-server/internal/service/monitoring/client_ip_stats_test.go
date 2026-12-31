@@ -199,6 +199,10 @@ func TestClientIPRegionAfterGrouping(t *testing.T) {
 	if deferred || len(rows) != 2 || rows[0].Region != "local" {
 		t.Fatalf("limit must apply after grouping: %+v", rows)
 	}
+	rows, deferred = new(Service).buildClientIPStats(stats[:1], nil, -1)
+	if !deferred || len(rows) != 1 || rows[0].Location != nil || rows[0].Calls != 1 {
+		t.Fatalf("expected page lookup even for a single IP: %+v", rows)
+	}
 	rows, deferred = new(Service).buildClientIPStats(stats, nil, 1)
 	if !deferred || len(rows) != 2 || rows[0].Location != nil || rows[1].Location != nil || rows[0].Calls != 3 {
 		t.Fatalf("expected complete stats without lookups: %+v", rows)

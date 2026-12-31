@@ -493,6 +493,8 @@ export type UsageAnomalyAnalysis = {
 };
 
 export const USAGE_RANK_ROW_LIMIT = 8;
+// 每页最多 50 条，与归属地批量查询接口的上限一致。
+export const CLIENT_IP_PAGE_SIZES = [10, 20, 50] as const;
 
 export const USAGE_ANALYTICS_DEFAULT_FILTERS: UsageAnalyticsFiltersState = {
   timeRange: '24h',
@@ -854,7 +856,8 @@ export const buildUsageAnalyticsInclude = (
       break;
     case 'clientIPs':
       include.client_ip_stats = true;
-      include.client_ip_location_limit = USAGE_RANK_ROW_LIMIT;
+      // IP 关键词仅在前端生效，即使统计量很小也要等筛选、分页后再查归属地。
+      include.client_ip_location_limit = -1;
       break;
     case 'credentials':
       include.credential_stats = true;

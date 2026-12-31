@@ -182,7 +182,7 @@ type Include struct {
 	DrilldownPreview   *DrilldownPreview `json:"drilldown_preview"`
 	Granularity        string            `json:"granularity"`
 
-	// 省略或为零时保留原有的全量定位行为。
+	// -1 由客户端按页定位，正数为同步定位的 IP 数量上限，省略或为零时全量定位。
 	ClientIPLocationLimit int `json:"client_ip_location_limit,omitempty"`
 }
 
@@ -4174,8 +4174,7 @@ type clientIPStatAccumulator struct {
 	latencySamples int64
 }
 
-// 合并同一 IP 的模型和计费分组后再判断是否延迟定位。超出可见行数时由前端排序、筛选后按需查库。
-// 未传上限的调用方保留全量归属地，所有模式均返回完整统计。
+// 合并同一 IP 的模型和计费分组后返回完整统计。客户端分页或超过定位上限时，归属地由前端按可见 IP 补查。
 func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map[string]store.ModelPrice, locationLimit int) ([]ClientIPStatRow, bool) {
 	grouped := map[string]*clientIPStatAccumulator{}
 	for _, stat := range stats {
@@ -4221,7 +4220,7 @@ func (s *Service) buildClientIPStats(stats []store.ClientIPModelStat, prices map
 		addAccountModelStat(entry.models, stat.Model, stat.BillingModel, stat.Calls, stat.SuccessCalls, stat.FailureCalls, stat.InputTokens, stat.OutputTokens, stat.CachedTokens, stat.CacheReadTokens, stat.CacheCreationTokens, stat.TotalTokens, cost, stat.LastSeenMS)
 	}
 
-	deferred := locationLimit > 0 && len(grouped) > locationLimit
+	deferred := locationLimit == -1 || (locationLimit > 0 && len(grouped) > locationLimit)
 	result := make([]ClientIPStatRow, 0, len(grouped))
 	for _, entry := range grouped {
 		if !deferred {
