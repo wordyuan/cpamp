@@ -11,7 +11,8 @@ import (
 
 func SupportsStatsFilter(filter AnalyticsFilter) bool {
 	// Daily buckets cannot represent inclusive, potentially sub-day credential eras.
-	if len(filter.CredentialScopes) > 0 {
+	// 日汇总不包含客户端 IP，选中 IP 时必须读取原始事件。
+	if len(filter.CredentialScopes) > 0 || len(filter.ClientIPs) > 0 {
 		return false
 	}
 	return strings.TrimSpace(filter.SearchQuery) == "" &&
@@ -32,7 +33,8 @@ func SupportsStatsFilter(filter AnalyticsFilter) bool {
 // raw usage_events path instead of returning a false cross-field match.
 func SupportsEventProjectionFilter(filter AnalyticsFilter) bool {
 	query := strings.TrimSpace(filter.SearchQuery)
-	return !strings.ContainsAny(query, "%_\x1f")
+	// 投影没有独立的客户端 IP 字段，无法执行精确筛选。
+	return len(filter.ClientIPs) == 0 && !strings.ContainsAny(query, "%_\x1f")
 }
 
 // PrefersEventProjection identifies event count/page requests that must scan
@@ -48,6 +50,7 @@ func PrefersEventProjection(filter AnalyticsFilter) bool {
 		len(filter.CredentialIDs) > 0 ||
 		len(filter.AuthFiles) > 0 ||
 		len(filter.AuthIndices) > 0 ||
+		len(filter.ClientIPs) > 0 ||
 		len(filter.CredentialScopes) > 0 ||
 		len(filter.APIKeyHashes) > 0 ||
 		len(filter.SourceHashes) > 0 ||
@@ -65,6 +68,7 @@ func PrefersEventProjection(filter AnalyticsFilter) bool {
 		strings.TrimSpace(filter.CacheStatus) != ""
 }
 
+// 预聚合筛选项不能反映按客户端 IP 限定的范围。
 func SupportsSelectorFilter(filter AnalyticsFilter) bool {
 	return strings.TrimSpace(filter.SearchQuery) == "" &&
 		strings.TrimSpace(filter.SearchAPIKeyHash) == "" &&
@@ -74,6 +78,7 @@ func SupportsSelectorFilter(filter AnalyticsFilter) bool {
 		len(filter.CredentialIDs) == 0 &&
 		len(filter.AuthFiles) == 0 &&
 		len(filter.AuthIndices) == 0 &&
+		len(filter.ClientIPs) == 0 &&
 		len(filter.CredentialScopes) == 0 &&
 		len(filter.APIKeyHashes) == 0 &&
 		len(filter.SourceHashes) == 0 &&

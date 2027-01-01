@@ -113,7 +113,7 @@ func (r *repository) LoadEventsPage(
 	if hasMore {
 		candidates = candidates[:limit]
 	}
-	items, err := loadEventPageItemsByCandidates(ctx, tx, candidates)
+	items, err := loadEventPageItemsByCandidates(ctx, tx, candidates, filter)
 	if err != nil {
 		return EventsPage{}, state, false, err
 	}
@@ -136,7 +136,8 @@ func (r *repository) LoadEventsPage(
 	}, state, true, nil
 }
 
-func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates []eventPageCandidate) ([]EventPageItem, error) {
+// 投影只选取候选 ID，回查明细时与原始事件分页保持相同的 IP 解析规则。
+func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates []eventPageCandidate, filter AnalyticsFilter) ([]EventPageItem, error) {
 	if len(candidates) == 0 {
 		return []EventPageItem{}, nil
 	}
@@ -162,6 +163,9 @@ func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates 
 		coalesce(method, ''),
 		coalesce(path, ''),
 		coalesce(auth_type, ''),
+		`+filter.ClientIPExpression()+`,
+		coalesce(x_forwarded_for, ''),
+		coalesce(user_agent, ''),
 		coalesce(auth_index, ''),
 		coalesce(source, ''),
 		coalesce(source_hash, ''),
@@ -231,6 +235,9 @@ func loadEventPageItemsByCandidates(ctx context.Context, tx *sql.Tx, candidates 
 			&item.Method,
 			&item.Path,
 			&item.AuthType,
+			&item.ClientIP,
+			&item.XForwardedFor,
+			&item.UserAgent,
 			&item.AuthIndex,
 			&item.Source,
 			&item.SourceHash,

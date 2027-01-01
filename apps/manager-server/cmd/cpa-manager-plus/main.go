@@ -46,6 +46,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/domain/identity"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/httpapi"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ipregion"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	identitystoreports "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ports/identitystore"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
@@ -260,6 +261,13 @@ func runManagerDataSnapshotCommand(args []string, stdout io.Writer, stderr io.Wr
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return managerdatasnapshot.Run(ctx, args, stdout, stderr)
+}
+
+// 仅在允许派生维护写入时准备索引，失败时仍可通过原表查询。
+func prepareClientIPIndex(ctx context.Context, db *store.Store, cfg config.Config) {
+	if err := db.UsageEvents.EnsureClientIPIndex(ctx, cfg.UsageTrustedProxyIP); err != nil && ctx.Err() == nil {
+		log.Printf("[startup] client IP index preparation failed, continuing with existing query plan: %v", err)
+	}
 }
 
 func runServer() {
@@ -490,6 +498,10 @@ func runServerWithOptions(options legacypreflight.Options) {
 	}
 
 	serverApp := httpapi.New(cfg, db, manager)
+	// IP 库随主进程初始化，自定义库写入受管理的数据目录。
+	regions := ipregion.NewManager(strings.TrimSpace(os.Getenv("CPAMP_IP2REGION_DIR")), cfg.DataDir)
+	defer regions.Close()
+	serverApp.AppContext().IPRegions = regions
 	derivedMaintenance := attachDerivedMaintenance(ctx, serverApp.AppContext(), cfg.DBPath)
 	defer derivedMaintenance.Close()
 	if serverApp.AppContext() != nil && serverApp.AppContext().UpdateCheckService != nil {
@@ -505,6 +517,7 @@ func runServerWithOptions(options legacypreflight.Options) {
 				return nil
 			},
 			func(afterCtx context.Context) {
+				prepareClientIPIndex(afterCtx, db, cfg)
 				if err := db.RunDerivedStartupMaintenance(afterCtx); err != nil && afterCtx.Err() == nil {
 					log.Printf("[startup] post-freeze index preparation failed: %v", err)
 				}
@@ -649,6 +662,7 @@ func runServerWithOptions(options legacypreflight.Options) {
 	}
 
 	if !middleware.IsProcessTrialHoldActive() {
+		prepareClientIPIndex(ctx, db, cfg)
 		if err := db.RunDerivedStartupMaintenance(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("[startup] post-listen index preparation failed; continuing without blocking background workers: %v", err)
 		}

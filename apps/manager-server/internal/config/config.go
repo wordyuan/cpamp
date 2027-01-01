@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,6 +71,7 @@ type Config struct {
 	QuotaCooldownEnabled               bool
 	AccountActionsEnabled              bool
 	AccountActionsAutoDisable          bool
+	UsageTrustedProxyIP                netip.Addr
 	DashboardHourlyRollupEnabled       bool
 	UsageImportChunkBytes              int64
 	UsageImportDiskQuotaBytes          int64
@@ -171,6 +173,15 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 	if !hasDataDirEnv && cfgFile.DBPath != "" {
 		dbPathFallback = resolveConfigPath(cfgFile.DBPath, cfgDir)
 	}
+	// 仅允许显式指定单个可信代理，避免直接采信请求头。
+	var trustedProxyIP netip.Addr
+	if raw := env("USAGE_TRUSTED_PROXY_IP", ""); raw != "" {
+		trustedProxyIP, err = netip.ParseAddr(raw)
+		if err != nil || trustedProxyIP.Zone() != "" || trustedProxyIP.Unmap().IsUnspecified() {
+			return Config{}, fmt.Errorf("USAGE_TRUSTED_PROXY_IP must be a single proxy IP address")
+		}
+	}
+
 	dbPath := env("USAGE_DB_PATH", dbPathFallback)
 	usageArchiveBaseDir := dataDir
 	if !dataDirExplicit && (hasEnv("USAGE_DB_PATH") || strings.TrimSpace(cfgFile.DBPath) != "") {
@@ -240,6 +251,7 @@ func LoadWithOptions(options LoadOptions) (Config, error) {
 		QuotaCooldownEnabled:         envBool("USAGE_QUOTA_COOLDOWN_ENABLED", cfgFile.QuotaCooldownEnabled),
 		AccountActionsEnabled:        envBool("USAGE_ACCOUNT_ACTIONS_ENABLED", cfgFile.AccountActionsEnabled),
 		AccountActionsAutoDisable:    envBool("USAGE_ACCOUNT_ACTIONS_AUTO_DISABLE", cfgFile.AccountActionsAutoDisable),
+		UsageTrustedProxyIP:          trustedProxyIP.Unmap(),
 		DashboardHourlyRollupEnabled: envBool("USAGE_DASHBOARD_HOURLY_ROLLUP_ENABLED", true),
 		UsageImportChunkBytes: envInt64(
 			"USAGE_IMPORT_CHUNK_BYTES",

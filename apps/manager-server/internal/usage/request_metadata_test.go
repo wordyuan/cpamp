@@ -73,6 +73,47 @@ func TestNormalizeRawSanitizesRequestMetadata(t *testing.T) {
 	}
 }
 
+func TestNormalizeRawUsesCPAResolvedClientIP(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		resolved string
+		want     string
+	}{
+		{"trusted proxy", "203.0.113.9", "203.0.113.9"},
+		{"IPv6", "2001:db8::1", "2001:db8::1"},
+		{"IPv4 mapped", "::ffff:192.0.2.5", "192.0.2.5"},
+		{"untrusted proxy", "172.22.0.1", "172.22.0.1"},
+		{"missing resolution", "", "172.22.0.1"},
+		{"invalid address", "203.0.113.9, 192.0.2.1", "172.22.0.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]string{
+				"timestamp":          "2026-07-30T00:00:00Z",
+				"client_ip":          "172.22.0.1",
+				"resolved_client_ip": tc.resolved,
+				"x_forwarded_for":    "198.51.100.22, 203.0.113.9",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			event, err := NormalizeRaw(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if event.ClientIP != tc.want || event.XForwardedFor != "198.51.100.22, 203.0.113.9" {
+				t.Fatalf("client IP = %q, want %q, forwarded chain = %q", event.ClientIP, tc.want, event.XForwardedFor)
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(event.RawJSON), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record["client_ip"] != "172.22.0.1" {
+				t.Fatalf("raw peer address changed to %v", record["client_ip"])
+			}
+		})
+	}
+}
+
 func TestNormalizeRawRequestMetadataIsAbsentSafe(t *testing.T) {
 	event, err := NormalizeRaw([]byte(`{"timestamp":"2026-07-30T00:00:00Z","model":"gpt-5.4"}`))
 	if err != nil {

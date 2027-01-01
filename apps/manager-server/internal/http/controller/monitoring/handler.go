@@ -461,6 +461,10 @@ func validateRequest(req monitoringsvc.Request) error {
 	if err := validateAnalyticsWindow(req.FromMS, req.ToMS); err != nil {
 		return err
 	}
+	// 普通监控入口单独校验新增加的 IP 数组，避免超大筛选请求。
+	if len(req.Filters.ClientIPs) > maxAnalyticsFilterSliceLen {
+		return errors.New("filters.client_ips is too large")
+	}
 	if req.Include.EventsPage != nil && req.Include.EventsPage.Limit > 50000 {
 		return errors.New("events_page.limit must be less than or equal to 50000")
 	}

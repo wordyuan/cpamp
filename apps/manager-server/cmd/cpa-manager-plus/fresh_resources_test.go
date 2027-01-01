@@ -117,7 +117,7 @@ func markFreshProductComplete(t *testing.T, app *freshApplication) {
 func TestFreshCanonicalResourcesReuseCPAMPServices(t *testing.T) {
 	app := newInstallationTestApplication(t)
 	markFreshProductComplete(t, app)
-	for _, resource := range []string{"cpamp/dashboard", "cpamp/config", "cpamp/status"} {
+	for _, resource := range []string{"cpamp/dashboard", "cpamp/config", "cpamp/status", "cpamp/usage-service/ipregion/status"} {
 		t.Run(resource, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, currentInstallManagementAPIV2Prefix+""+resource, nil)
 			req.Header.Set("Authorization", "Bearer "+strategyTestAdmin)
@@ -133,9 +133,31 @@ func TestFreshCanonicalResourcesReuseCPAMPServices(t *testing.T) {
 	}
 }
 
+func TestClientIPCanonicalResources(t *testing.T) {
+	app := newInstallationTestApplication(t)
+	markFreshProductComplete(t, app)
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "status", "", http.StatusOK},
+		{"POST", "lookup", "[\"127.0.0.1\"]", http.StatusOK},
+		{"GET", "upload", "", http.StatusNotFound},
+		{"POST", "unknown", "", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, currentInstallManagementAPIV2Prefix+"cpamp/usage-service/ipregion/"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+strategyTestAdmin)
+		response := httptest.NewRecorder()
+		app.canonicalAPI(response, req)
+		if response.Code != tc.want {
+			t.Fatalf("%s %s returned %d: %s", tc.method, tc.path, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestFreshCanonicalResourcesRemainAdminProtected(t *testing.T) {
 	app := newInstallationTestApplication(t)
-	for _, resource := range []string{"cpamp/dashboard", "cpamp/config", "cpamp/status"} {
+	for _, resource := range []string{"cpamp/dashboard", "cpamp/config", "cpamp/status", "cpamp/usage-service/ipregion/status"} {
 		req := httptest.NewRequest(http.MethodGet, currentInstallManagementAPIV2Prefix+""+resource, nil)
 		response := httptest.NewRecorder()
 		app.canonicalAPI(response, req)

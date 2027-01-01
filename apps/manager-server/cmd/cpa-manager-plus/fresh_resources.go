@@ -1859,6 +1859,14 @@ func legacyBridgePathAllowed(resource, method string) bool {
 		return proxysvc.CPAV8ManagementMethodAllowed("/"+resource, method)
 	}
 	switch resource {
+	// 仅开放 IP 管理器实际支持的路径和方法，拒绝其他子路径。
+	case "usage-service/ipregion/status", "usage-service/ipregion/test":
+		return allowed(http.MethodGet)
+	case "usage-service/ipregion/display":
+		return allowed(http.MethodGet, http.MethodPost)
+	case "usage-service/ipregion/lookup", "usage-service/ipregion/upload", "usage-service/ipregion/select",
+		"usage-service/ipregion/delete", "usage-service/ipregion/check", "usage-service/ipregion/update":
+		return allowed(http.MethodPost)
 	case "usage-service/credential-history":
 		return allowed(http.MethodGet)
 	case "usage-service/credential-history/confirm", "usage-service/credential-history/revoke", "usage-service/credential-history/rescan":

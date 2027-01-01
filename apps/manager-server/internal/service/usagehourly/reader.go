@@ -120,6 +120,8 @@ func SupportsAnalyticsFilter(filter store.AnalyticsFilter) bool {
 		len(filter.AuthFiles) == 0 &&
 		len(filter.AuthIndices) == 0 &&
 		len(filter.APIKeyHashes) == 0 &&
+		// 小时汇总不含客户端地址，IP 筛选需回到原始明细。
+		len(filter.ClientIPs) == 0 &&
 		len(filter.SourceHashes) == 0 &&
 		len(filter.ProjectIDs) == 0 &&
 		len(filter.RequestTypes) == 0 &&

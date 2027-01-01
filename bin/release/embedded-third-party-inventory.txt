@@ -16,6 +16,14 @@
         "version": "v1.6.0"
       },
       {
+        "name": "github.com/hashicorp/golang-lru/v2",
+        "version": "v2.0.7"
+      },
+      {
+        "name": "github.com/lionsoul2014/ip2region/binding/golang",
+        "version": "v0.0.0-20261223054302-6a53f6acfca7"
+      },
+      {
         "name": "github.com/mattn/go-isatty",
         "version": "v0.0.20"
       },
@@ -109,8 +117,8 @@
   },
   "inputs": {
     "apps/ingress/go.mod": "sha256:b273795263591b166441aaf1de1a94af434f4ad3f4ae31418d59b2d57dc74667",
-    "apps/manager-server/go.mod": "sha256:2ee4695e6870d7b8268abc169fcd47143d9ef5e7755d9aaa9f71e9ba94a3473f",
-    "apps/manager-server/go.sum": "sha256:5e4167f8c1008dfa3925975b218562277120fe05cebbdad6c06f91271c206f03",
+    "apps/manager-server/go.mod": "sha256:1514b3a67dec9f2829495e5a11950dde740332a34f1def1559c604281b8f5aa7",
+    "apps/manager-server/go.sum": "sha256:c9391136520123e3387b86ee4560408167345d7fe0f0f068b13c0784dd858386",
     "apps/runtime-supervisor/go.mod": "sha256:e9964d490a7f8625e6ab2ded61df8244cf579156b21794351bc6896eafe5bcf7",
     "apps/runtime-supervisor/go.sum": "sha256:5e4167f8c1008dfa3925975b218562277120fe05cebbdad6c06f91271c206f03",
     "apps/web/package.json": "sha256:87ada0a9b9b32c7081648290e7f55f7d779dcbcbe6ddbd17d1e6bd011b80216c",

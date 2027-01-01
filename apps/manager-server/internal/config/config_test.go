@@ -119,6 +119,22 @@ func TestInspectionDefaultKeyLocationMatchesSourceConfig(t *testing.T) {
 	}
 }
 
+func TestClientIPTrustedProxyConfig(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("USAGE_DATA_DIR", t.TempDir())
+	t.Setenv("USAGE_TRUSTED_PROXY_IP", "172.22.0.1")
+	cfg, err := LoadWithoutCreatingDefault()
+	if err != nil || cfg.UsageTrustedProxyIP.String() != "172.22.0.1" {
+		t.Fatalf("proxy = %v, err = %v", cfg.UsageTrustedProxyIP, err)
+	}
+	for _, invalid := range []string{"0.0.0.0", "172.22.0.0/16", "proxy:8317", "fe80::1%eth0"} {
+		t.Setenv("USAGE_TRUSTED_PROXY_IP", invalid)
+		if _, err := LoadWithoutCreatingDefault(); err == nil {
+			t.Fatalf("accepted proxy %q", invalid)
+		}
+	}
+}
+
 func TestLoadCreatesDefaultConfig(t *testing.T) {
 	clearConfigEnv(t)
 	dir := t.TempDir()
@@ -700,6 +716,7 @@ func clearConfigEnv(t *testing.T) {
 		"HTTP_ADDR",
 		"USAGE_DATA_DIR",
 		"USAGE_DB_PATH",
+		"USAGE_TRUSTED_PROXY_IP",
 		"CPA_UPSTREAM_URL",
 		"CPAMP_GATEWAY_URL",
 		"CPA_MANAGEMENT_KEY",

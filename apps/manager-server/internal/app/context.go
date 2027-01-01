@@ -8,6 +8,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/collector"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/config"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/middleware"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ipregion"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	sqliterepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/sqlite"
 	accountactionsvc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/accountaction"
@@ -72,6 +73,7 @@ type Context struct {
 	UsageService                   *usagesvc.Service
 	DashboardService               *dashboardsvc.Service
 	CodexInspectionService         *codexinspectionsvc.Service
+	IPRegions                      *ipregion.Manager
 	MonitoringService              *monitoringsvc.Service
 	QuotaSnapshotService           *quotasnapshotsvc.Service
 	ModelPriceService              *modelpricesvc.Service
@@ -275,6 +277,9 @@ func fromExisting(
 		authFileMutationCoordinator,
 		st,
 	)
+	// 历史事件和实时监控共享同一个可信代理配置。
+	monitoringService := monitoringsvc.New(st, cfg.DashboardHourlyRollupEnabled)
+	monitoringService.TrustedProxyIP = cfg.UsageTrustedProxyIP
 	return &Context{
 		UpdateCheckService:   updateCheckService,
 		Config:               cfg,
@@ -293,7 +298,7 @@ func fromExisting(
 			managerConfigService,
 			codexinspectionsvc.ServiceOptions{AuthFileMutationCoordinator: authFileMutationCoordinator},
 		),
-		MonitoringService:    monitoringsvc.New(st, cfg.DashboardHourlyRollupEnabled),
+		MonitoringService:    monitoringService,
 		QuotaSnapshotService: quotasnapshotsvc.New(st),
 		ModelPriceService:    modelpricesvc.NewMultiSourceWithModelsDev(st, modelsDevModelPriceSyncURL, modelPriceSyncURL, openRouterModelPriceSyncURL, managerConfigService),
 		APIKeyAliasService:   apikeyaliassvc.New(st),

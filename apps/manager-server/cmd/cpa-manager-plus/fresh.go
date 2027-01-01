@@ -24,6 +24,7 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/requestbody"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/router"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/httpapi"
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/ipregion"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/model"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/processlock"
 	keyrepo "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/freshkeys"
@@ -390,6 +391,8 @@ func newFreshApplication(opened *fresh.Opened, cfg config.Config, driver freshro
 		&freshOpenRouterModelPriceSyncURL,
 		"cpamp",
 	)
+	// 全新安装使用独立的管理上下文，随请求处理器启动和释放离线库。
+	legacyContext.IPRegions = ipregion.NewManager(strings.TrimSpace(os.Getenv("CPAMP_IP2REGION_DIR")), appCfg.DataDir)
 	derivedDBPath := strings.TrimSpace(opened.Record.Operation.Identity.DatabasePath)
 	if derivedDBPath == "" {
 		derivedDBPath = appCfg.DBPath
@@ -406,6 +409,7 @@ func newFreshApplication(opened *fresh.Opened, cfg config.Config, driver freshro
 				return nil
 			},
 			func(afterCtx context.Context) {
+				prepareClientIPIndex(afterCtx, legacyStore, appCfg)
 				if err := legacyStore.RunDerivedStartupMaintenance(afterCtx); err != nil && afterCtx.Err() == nil {
 					log.Printf("[startup] fresh post-freeze index preparation failed: %v", err)
 				}
@@ -417,6 +421,7 @@ func newFreshApplication(opened *fresh.Opened, cfg config.Config, driver freshro
 		updateSvc.RecoverPendingActivation(context.Background())
 	}
 	if !middleware.IsProcessTrialHoldActive() {
+		prepareClientIPIndex(closeCtx, legacyStore, appCfg)
 		if err := legacyStore.RunDerivedStartupMaintenance(context.Background()); err != nil {
 			log.Printf("[startup] fresh post-open index preparation failed; continuing without blocking background workers: %v", err)
 		}
@@ -1038,6 +1043,9 @@ func (a *freshApplication) Close() {
 		a.bgWG.Wait()
 		// 4. Drain legacy async jobs reachable through the Fresh router bridge.
 		if a.legacyApp != nil {
+			if a.legacyApp.IPRegions != nil {
+				a.legacyApp.IPRegions.Close()
+			}
 			a.legacyApp.DerivedMaintenance.Close()
 			if a.legacyApp.UpdateCheckService != nil {
 				stopCtx, cancelStop := context.WithTimeout(context.Background(), 10*time.Second)

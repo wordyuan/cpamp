@@ -13,6 +13,7 @@ import (
 	cpaupdatecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/cpaupdate"
 	dashboardcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/dashboard"
 	healthcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/health"
+	ipregioncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/ipregion"
 	managerconfigcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/managerconfig"
 	modelpricecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/modelprice"
 	monitoringcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/monitoring"
@@ -35,6 +36,7 @@ func New(appCtx *app.Context) http.Handler {
 	systemHandler := &systemcontroller.Handler{App: appCtx}
 	setupHandler := &setupcontroller.Handler{App: appCtx}
 	managerConfigHandler := &managerconfigcontroller.Handler{App: appCtx}
+	regions := &ipregioncontroller.Handler{App: appCtx}
 	usageHandler := &usagecontroller.Handler{App: appCtx}
 	modelPriceHandler := &modelpricecontroller.Handler{App: appCtx}
 	apiKeyAliasHandler := &apikeyaliascontroller.Handler{App: appCtx}
@@ -79,6 +81,7 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc(middleware.CredentialHistoryConfirmPath, middleware.WithCORS(appCtx.Config, systemHandler.ConfirmCredentialHistory))
 	mux.HandleFunc(middleware.CredentialHistoryRevokePath, middleware.WithCORS(appCtx.Config, systemHandler.RevokeCredentialHistory))
 	mux.HandleFunc(middleware.CredentialHistoryRescanPath, middleware.WithCORS(appCtx.Config, systemHandler.RescanCredentialHistory))
+	mux.HandleFunc("/usage-service/ipregion/", middleware.WithCORS(appCtx.Config, regions.Handle))
 	mux.HandleFunc("/usage-service/info", middleware.WithCORS(appCtx.Config, systemHandler.Info))
 	mux.HandleFunc("/usage-service/config", middleware.WithCORS(appCtx.Config, managerConfigHandler.Handle))
 	mux.HandleFunc("/usage-service/account-processing-policy", middleware.WithCORS(appCtx.Config, automationHandler.Handle))

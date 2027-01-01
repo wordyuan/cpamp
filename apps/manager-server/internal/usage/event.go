@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -960,6 +961,11 @@ func NormalizeRaw(raw []byte) (Event, error) {
 	}
 	authType := readString(record, "auth_type", "authType")
 	clientIP := readString(record, "client_ip", "clientIp")
+	// 优先采用 CPA 给出的合法来源地址，缺失时保留直连地址。
+	resolvedIP, _ := record["resolved_client_ip"].(string)
+	if addr, err := netip.ParseAddr(strings.TrimSpace(resolvedIP)); err == nil && addr.Zone() == "" && !addr.Unmap().IsUnspecified() {
+		clientIP = addr.Unmap().String()
+	}
 	xForwardedFor := readString(record, "x_forwarded_for", "xForwardedFor")
 	userAgent := readString(record, "user_agent", "userAgent")
 	// CPA v8.0.39+ reports effective_service_tier: the tier actually sent
@@ -1987,7 +1993,7 @@ func isSecretKey(key string) bool {
 
 func requestMetadataMaxBytes(normalizedKey string) (int, bool) {
 	switch normalizedKey {
-	case "client_ip", "clientip":
+	case "client_ip", "clientip", "resolved_client_ip":
 		return maxClientIPBytes, true
 	case "x_forwarded_for", "xforwardedfor":
 		return maxXForwardedForBytes, true

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -47,6 +48,8 @@ type AnalyticsFilter struct {
 	CredentialIDs    []string
 	AuthFiles        []string
 	AuthIndices      []string
+	ClientIPs        []string
+	TrustedProxyIP   netip.Addr
 	CredentialScopes CredentialScopeFilter
 	APIKeyHashes     []string
 	SourceHashes     []string
@@ -429,6 +432,29 @@ type APIKeyModelStat struct {
 	LastSeenMS            int64
 	AvgLatencyMS          sql.NullFloat64
 	LatencySamples        int64
+}
+
+// ClientIPModelStat 按解析后的客户端 IP 汇总，空值归入未知来源。
+type ClientIPModelStat struct {
+	usage.LongContextTokens
+	usage.PricingBand
+	ClientIP            string
+	Model               string
+	BillingModel        string
+	ServiceTier         string
+	Calls               int64
+	SuccessCalls        int64
+	FailureCalls        int64
+	InputTokens         int64
+	OutputTokens        int64
+	ReasoningTokens     int64
+	CachedTokens        int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	TotalTokens         int64
+	LastSeenMS          int64
+	AvgLatencyMS        sql.NullFloat64
+	LatencySamples      int64
 }
 
 type TaskBucketSummary struct {
@@ -2782,6 +2808,79 @@ order by max(timestamp_ms) desc, count(*) desc`, args...)
 	return stats, rows.Err()
 }
 
+// 按第一列的客户端 IP 表达式分组，确保筛选值与排名一致。
+func (r *repository) ClientIPModelStatsWithFilter(ctx context.Context, filter AnalyticsFilter) ([]ClientIPModelStat, error) {
+	where, args := analyticsWhere(filter)
+	rows, err := r.db.QueryContext(ctx, pricingBandedUsageEventsCTE+`
+select
+	`+filter.ClientIPExpression()+`,
+	analytics_model_value as model,
+	billing_model_value as billing_model,
+	pricing_model_value,
+	context_threshold_tokens_value,
+	coalesce(service_tier, '') as service_tier,
+	count(*),
+	sum(case when failed = 0 then 1 else 0 end),
+	sum(case when failed = 1 then 1 else 0 end),
+		coalesce(sum(`+normalizedInputExpr+`), 0),
+	coalesce(sum(output_tokens), 0),
+	coalesce(sum(reasoning_tokens), 0),
+	coalesce(sum(`+compatCachedExpr+`), 0),
+	coalesce(sum(cache_read_tokens), 0),
+	coalesce(sum(cache_creation_tokens), 0),
+	coalesce(sum(`+longInputExpr+`), 0),
+	coalesce(sum(`+longOutputExpr+`), 0),
+	coalesce(sum(`+longCachedExpr+`), 0),
+	coalesce(sum(`+longCacheReadExpr+`), 0),
+	coalesce(sum(`+longCacheCreationExpr+`), 0),
+	coalesce(sum(total_tokens), 0),
+	max(timestamp_ms),
+	avg(nullif(latency_ms, 0)),
+	count(nullif(latency_ms, 0))
+from banded_usage_events `+where+`
+group by 1, analytics_model_value, billing_model, pricing_model_value, context_threshold_tokens_value, coalesce(service_tier, '')
+order by max(timestamp_ms) desc, count(*) desc`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := make([]ClientIPModelStat, 0)
+	for rows.Next() {
+		var stat ClientIPModelStat
+		if err := rows.Scan(
+			&stat.ClientIP,
+			&stat.Model,
+			&stat.BillingModel,
+			&stat.PricingModel,
+			&stat.ContextThresholdTokens,
+			&stat.ServiceTier,
+			&stat.Calls,
+			&stat.SuccessCalls,
+			&stat.FailureCalls,
+			&stat.InputTokens,
+			&stat.OutputTokens,
+			&stat.ReasoningTokens,
+			&stat.CachedTokens,
+			&stat.CacheReadTokens,
+			&stat.CacheCreationTokens,
+			&stat.LongInputTokens,
+			&stat.LongOutputTokens,
+			&stat.LongCachedTokens,
+			&stat.LongCacheReadTokens,
+			&stat.LongCacheCreationTokens,
+			&stat.TotalTokens,
+			&stat.LastSeenMS,
+			&stat.AvgLatencyMS,
+			&stat.LatencySamples,
+		); err != nil {
+			return nil, err
+		}
+		stats = append(stats, stat)
+	}
+	return stats, rows.Err()
+}
+
 func (r *repository) TaskBucketsWithFilter(ctx context.Context, filter AnalyticsFilter) ([]TaskBucket, error) {
 	where, args := analyticsWhere(filter)
 	rows, err := r.db.QueryContext(ctx, `select
@@ -2943,6 +3042,7 @@ func (r *repository) EventsCountWithFilter(ctx context.Context, filter Analytics
 	return total, nil
 }
 
+// 监控明细使用与费用排行一致的客户端地址。
 func (r *repository) EventsPageWithFilter(ctx context.Context, filter AnalyticsFilter, beforeMS int64, beforeID int64, limit int) (EventsPage, error) {
 	if limit <= 0 {
 		return EventsPage{}, nil
@@ -2979,7 +3079,7 @@ func (r *repository) EventsPageWithFilter(ctx context.Context, filter AnalyticsF
 	coalesce(endpoint, ''),
 	coalesce(method, ''),
 	coalesce(path, ''),
-	coalesce(client_ip, ''),
+	`+filter.ClientIPExpression()+`,
 	coalesce(x_forwarded_for, ''),
 	coalesce(user_agent, ''),
 	coalesce(auth_type, ''),
@@ -3418,6 +3518,47 @@ order by analytics_model`, args...)
 	return models, rows.Err()
 }
 
+// 按排名中使用的地址精确匹配，避免代理后的不同来源共用一组明细。
+func addClientIPCondition(filter AnalyticsFilter, conditions *[]string, args *[]any) {
+	values := filter.ClientIPs
+	if len(values) == 0 {
+		return
+	}
+	expression := filter.ClientIPExpression()
+	// An empty filter value selects the "unknown" bucket (rows whose source
+	// did not report a client_ip). normalizeFilterValues drops empty strings,
+	// so detect it before normalizing and OR it with the address predicate.
+	includesUnknown := false
+	for _, value := range values {
+		if strings.TrimSpace(value) == "" {
+			includesUnknown = true
+			break
+		}
+	}
+	normalized := normalizeFilterValues(values)
+	parts := make([]string, 0, 2)
+	// 单 IP 用等值约束固定索引首列，明细可直接按时间和行号倒序读取。
+	if len(normalized) == 1 {
+		parts = append(parts, expression+" = ?")
+		*args = append(*args, normalized[0])
+	} else if len(normalized) > 1 {
+		encoded := encodeJSONFilterValues(normalized)
+		parts = append(parts, expression+" in (select value from json_each(?))")
+		*args = append(*args, encoded)
+	}
+	if includesUnknown {
+		parts = append(parts, expression+" = ''")
+	}
+	if len(parts) == 0 {
+		return
+	}
+	if len(parts) == 1 {
+		*conditions = append(*conditions, parts[0])
+		return
+	}
+	*conditions = append(*conditions, "("+strings.Join(parts, " or ")+")")
+}
+
 func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	conditions := []string{"timestamp_ms >= ?", "timestamp_ms < ?"}
 	args := []any{filter.FromMS, filter.ToMS}
@@ -3454,6 +3595,7 @@ func analyticsWhere(filter AnalyticsFilter) (string, []any) {
 	}
 	addInCondition(usageidentity.SQLRequestAnalyticsModelExpression("model", "requested_model"), normalizeModelFilterValues(filter.Models))
 	addProviderCondition(filter.Providers, &conditions, &args)
+	addClientIPCondition(filter, &conditions, &args)
 	addAccountCondition(filter.Accounts, &conditions, &args)
 	addInCondition(credentialIDExpr, filter.CredentialIDs)
 	if len(filter.CredentialScopes) > 0 {
