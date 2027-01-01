@@ -13,6 +13,7 @@ export const CANONICAL_NAV_IDS = {
   oauth: 'resources.oauth',
   apiKeys: 'clients.api_keys',
   monitoring: 'observe.monitoring',
+  ipDatabase: 'system.ip_database',
   usageAnalytics: 'observe.usage_analytics',
   modelPrices: 'observe.model_prices',
   systemConfig: 'system.config',
@@ -270,6 +271,14 @@ export function buildCanonicalNavModel({
       label: t('nav.group_system'),
       icon: icons.system,
       items: [
+        {
+          id: CANONICAL_NAV_IDS.ipDatabase,
+          path: '/ip-database',
+          label: t('nav.ip_database'),
+          shortLabel: navShortLabel('nav.ip_database', t('nav.ip_database')),
+          icon: icons.usageAnalytics,
+          pinnable: true,
+        },
         {
           id: CANONICAL_NAV_IDS.systemConfig,
           path: '/system',

@@ -669,18 +669,18 @@
   }
 
   .realtimeTable {
-    --realtime-col-source: 17%;
-    --realtime-col-model: 17%;
-    --realtime-col-effort: 10%;
-    --realtime-col-status: 8%;
+    --realtime-col-source: 14%;
+    --realtime-col-model: 14%;
+    --realtime-col-effort: 9%;
+    --realtime-col-status: 7%;
     --realtime-col-tps: 6%;
-    --realtime-col-latency: 10%;
-    --realtime-col-time: 9%;
-    --realtime-col-usage: 9%;
-    --realtime-col-cache-rate: 8%;
+    --realtime-col-latency: 9%;
+    --realtime-col-time: 8%;
+    --realtime-col-usage: 8%;
+    --realtime-col-cache-rate: 7%;
     --realtime-col-cost: 6%;
 
-    min-width: 1120px;
+    min-width: 1280px;
     border-collapse: separate;
     border-spacing: 0 8px;
     background: transparent;
@@ -692,38 +692,42 @@
   }
 
   .realtimeTable col:nth-child(2) {
-    width: var(--realtime-col-model);
+    width: 12%;
   }
 
   .realtimeTable col:nth-child(3) {
-    width: var(--realtime-col-effort);
+    width: var(--realtime-col-model);
   }
 
   .realtimeTable col:nth-child(4) {
-    width: var(--realtime-col-status);
+    width: var(--realtime-col-effort);
   }
 
   .realtimeTable col:nth-child(5) {
-    width: var(--realtime-col-tps);
+    width: var(--realtime-col-status);
   }
 
   .realtimeTable col:nth-child(6) {
-    width: var(--realtime-col-latency);
+    width: var(--realtime-col-tps);
   }
 
   .realtimeTable col:nth-child(7) {
-    width: var(--realtime-col-time);
+    width: var(--realtime-col-latency);
   }
 
   .realtimeTable col:nth-child(8) {
-    width: var(--realtime-col-usage);
+    width: var(--realtime-col-time);
   }
 
   .realtimeTable col:nth-child(9) {
-    width: var(--realtime-col-cache-rate);
+    width: var(--realtime-col-usage);
   }
 
   .realtimeTable col:nth-child(10) {
+    width: var(--realtime-col-cache-rate);
+  }
+
+  .realtimeTable col:nth-child(11) {
     width: var(--realtime-col-cost);
   }
 

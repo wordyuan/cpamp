@@ -335,9 +335,9 @@ export function AnalyticsFilterToolbar({
     usage.filters.timeRange !== USAGE_ANALYTICS_DEFAULT_FILTERS.timeRange ||
     usage.filters.granularity !== 'auto' ||
     usage.filters.apiKeyHash === '__no_matching_api_key_id__';
-  const isRhythmTab = usage.activeTab === 'rhythm';
+  const hideGranularity = usage.activeTab === 'rhythm' || usage.activeTab === 'ips';
   const activeMobileFilterCount =
-    removableChips.length + (!isRhythmTab && usage.filters.granularity !== 'auto' ? 1 : 0);
+    removableChips.length + (!hideGranularity && usage.filters.granularity !== 'auto' ? 1 : 0);
   const activeResolvedGranularity =
     usage.activeTab === 'rhythm'
       ? usage.resolvedGranularity
@@ -457,7 +457,7 @@ export function AnalyticsFilterToolbar({
       }
       actions={
         <>
-          {!isRhythmTab ? (
+          {!hideGranularity ? (
             <span className={styles.filterMeta}>
               {t('usage_analytics.resolved_granularity', {
                 granularity: activeResolvedGranularityLabel,
@@ -532,7 +532,7 @@ export function AnalyticsFilterToolbar({
                 />
               </div>
 
-              {!isRhythmTab ? (
+              {!hideGranularity ? (
                 <SegmentedTabs<UsageAnalyticsGranularity>
                   variant="joined"
                   roleMode="group"
@@ -669,7 +669,7 @@ export function AnalyticsFilterToolbar({
             resetDisabled={activeMobileFilterCount === 0 && !usage.filters.searchQuery.trim()}
           >
             <div className={styles.mobileFilterSheetStack}>
-              {!isRhythmTab ? (
+              {!hideGranularity ? (
                 <SegmentedTabs<UsageAnalyticsGranularity>
                   variant="joined"
                   roleMode="group"
@@ -685,7 +685,7 @@ export function AnalyticsFilterToolbar({
               {renderPrimaryFilterSelects()}
               {renderAdvancedFilterSelects()}
               <div className={styles.mobileFilterSheetMeta}>
-                {!isRhythmTab ? (
+                {!hideGranularity ? (
                   <span>
                     {t('usage_analytics.resolved_granularity', {
                       granularity: activeResolvedGranularityLabel,

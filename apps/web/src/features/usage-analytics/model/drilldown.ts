@@ -26,6 +26,7 @@ export type MonitoringDetailUrlFilters = Partial<
     | 'cacheStatus'
   >
 > & {
+  clientIp?: string;
   tab?: 'realtime' | 'accounts' | 'apiKeys';
   account?: string;
   channel?: string;
@@ -151,6 +152,8 @@ export const buildMonitoringDetailUrl = (
   } else {
     params.set('source', 'usage-analytics');
   }
+  // 保留空字符串以精确查看来源未知的请求。
+  if (filters.clientIp !== undefined) params.set('client_ip', filters.clientIp);
   if (filters.tab) {
     params.set('tab', filters.tab);
   }

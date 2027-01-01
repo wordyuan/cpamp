@@ -63,6 +63,7 @@ export const USAGE_ANALYTICS_TABS: UsageAnalyticsTab[] = [
   'insights',
   'performance',
   'rhythm',
+  'ips',
 ];
 
 export const USAGE_TIME_RANGES: UsageAnalyticsTimeRange[] = [...VISIBLE_TIME_RANGES];
@@ -628,6 +629,10 @@ export const buildUsageAnalyticsInclude = (
   activeTab: UsageAnalyticsTab,
   granularity: UsageAnalyticsResolvedGranularity
 ): MonitoringAnalyticsInclude => {
+  // IP 排行只取保留的事件明细，归属地由当前页单独请求。
+  if (activeTab === 'ips') {
+    return { client_ip_stats: true };
+  }
   const include: MonitoringAnalyticsInclude = {
     summary: true,
     summary_profile: 'compact',

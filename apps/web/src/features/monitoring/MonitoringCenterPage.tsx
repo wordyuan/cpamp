@@ -284,6 +284,7 @@ const parseMonitoringDrilldownFilters = (search: string) => {
   return {
     authFile: params.get('auth_file')?.trim() || '',
     authIndex: params.get('auth_index')?.trim() || '',
+    clientIp: params.has('client_ip') ? params.get('client_ip')!.trim() : undefined,
     clientCategory: params.get('client_category')?.trim() || '',
     failCode: params.get('fail_code')?.trim() || '',
     projectId: params.get('project_id')?.trim() || '',
@@ -449,6 +450,10 @@ export function MonitoringCenterPage() {
   );
   const [drilldownCacheStatus, setDrilldownCacheStatus] = useState(
     () => initialMonitoringDrilldownFilters.current.cacheStatus
+  );
+  // 从用量分析带入的 IP 与手动输入共用状态，清空时保留“全部”和“未知”的区别。
+  const [selectedClientIp, setSelectedClientIp] = useState(
+    () => initialMonitoringDrilldownFilters.current.clientIp
   );
   const [expandedAccounts, setExpandedAccounts] = useState<Record<string, boolean>>({});
   const [expandedApiKeys, setExpandedApiKeys] = useState<Record<string, boolean>>({});
@@ -645,6 +650,7 @@ export function MonitoringCenterPage() {
     setActiveDataTab(nextUiState.activeDataTab);
     setDrilldownAuthFile(nextDrilldown.authFile);
     setDrilldownAuthIndex(nextDrilldown.authIndex);
+    setSelectedClientIp(nextDrilldown.clientIp);
     setDrilldownClientCategory(nextDrilldown.clientCategory);
     setDrilldownFailCode(nextDrilldown.failCode);
     setDrilldownProjectId(nextDrilldown.projectId);
@@ -765,6 +771,7 @@ export function MonitoringCenterPage() {
       provider: selectedProvider,
       authFile: drilldownAuthFile || undefined,
       authIndex: drilldownAuthIndex || undefined,
+      clientIp: selectedClientIp,
       clientCategory: drilldownClientCategory || undefined,
       failCode: drilldownFailCode || undefined,
       projectId: drilldownProjectId || undefined,
@@ -790,6 +797,7 @@ export function MonitoringCenterPage() {
       drilldownRequestType,
       selectedAccount,
       selectedApiKeyHash,
+      selectedClientIp,
       selectedChannel,
       selectedHeaderTraceId,
       selectedModel,
@@ -1449,6 +1457,7 @@ export function MonitoringCenterPage() {
       selectedApiKeyHashes,
       selectedChannel,
       selectedHeaderTraceId,
+      selectedClientIp,
       selectedModel,
       selectedProvider,
       selectedStatus,
@@ -1463,6 +1472,7 @@ export function MonitoringCenterPage() {
       selectedApiKeyHashes,
       selectedChannel,
       selectedHeaderTraceId,
+      selectedClientIp,
       selectedModel,
       selectedProvider,
       selectedStatus,
@@ -1563,6 +1573,7 @@ export function MonitoringCenterPage() {
     selectedChannel !== 'all' ||
     selectedApiKeyHash !== 'all' ||
     selectedApiKeyHashes.length > 0 ||
+    selectedClientIp !== undefined ||
     selectedHeaderTraceId !== 'all' ||
     selectedStatus !== 'all' ||
     Boolean(drilldownAuthFile) ||
@@ -1687,6 +1698,7 @@ export function MonitoringCenterPage() {
     setSearchInput(snapshot.searchInput);
     setSelectedAccount(snapshot.selectedAccount);
     setSelectedProvider(snapshot.selectedProvider);
+    setSelectedClientIp(snapshot.selectedClientIp);
     setSelectedModel(snapshot.selectedModel);
     setSelectedChannel(snapshot.selectedChannel);
     setSelectedApiKeyHash(snapshot.selectedApiKeyHash);
@@ -1784,6 +1796,7 @@ export function MonitoringCenterPage() {
     setSearchInput('');
     setSelectedAccount('all');
     setSelectedProvider('all');
+    setSelectedClientIp(undefined);
     setSelectedModel('all');
     setSelectedChannel('all');
     setSelectedApiKeyHash('all');
@@ -2232,6 +2245,7 @@ export function MonitoringCenterPage() {
           selectedChannel,
           selectedApiKeyHash,
           ...(selectedApiKeyHashes.length > 0 ? { selectedApiKeyHashes } : {}),
+          selectedClientIp,
           selectedHeaderTraceId,
           selectedStatus,
         };
@@ -2251,6 +2265,7 @@ export function MonitoringCenterPage() {
       selectedApiKeyHashes,
       selectedChannel,
       selectedHeaderTraceId,
+      selectedClientIp,
       selectedModel,
       selectedProvider,
       selectedStatus,
@@ -2785,6 +2800,9 @@ export function MonitoringCenterPage() {
             autoRefreshMs={autoRefreshMs}
             selectedAccount={selectedAccount}
             selectedProvider={selectedProvider}
+            selectedClientIp={selectedClientIp}
+            onClientIpChange={setSelectedClientIp}
+            accountDisplayMode={accountDisplayMode}
             selectedModel={selectedModel}
             selectedChannel={selectedChannel}
             selectedApiKeyHash={selectedApiKeyHash}

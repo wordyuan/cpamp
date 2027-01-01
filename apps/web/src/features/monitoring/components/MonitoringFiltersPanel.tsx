@@ -18,6 +18,7 @@ import type {
   UsageVisibleTimeRange,
 } from '@/components/usage/timeRangePresets';
 import type { MonitoringCustomTimeRange } from '@/features/monitoring/model/types';
+import type { AccountDisplayMode } from '@/features/monitoring/accountOverviewState';
 import styles from '../MonitoringCenterPage.module.scss';
 
 export type MonitoringActiveDrilldownChip = {
@@ -33,6 +34,9 @@ type MonitoringFiltersPanelProps = {
   autoRefreshMs: string;
   selectedAccount: string;
   selectedProvider: string;
+  selectedClientIp?: string;
+  accountDisplayMode: AccountDisplayMode;
+  onClientIpChange: (value: string | undefined) => void;
   selectedModel: string;
   selectedChannel: string;
   selectedApiKeyHash: string;
@@ -86,6 +90,9 @@ export function MonitoringFiltersPanel({
   autoRefreshMs,
   selectedAccount,
   selectedProvider,
+  selectedClientIp,
+  accountDisplayMode,
+  onClientIpChange,
   selectedModel,
   selectedChannel,
   selectedApiKeyHash,
@@ -118,6 +125,24 @@ export function MonitoringFiltersPanel({
   onClearFilters,
 }: MonitoringFiltersPanelProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  // 脱敏时只渲染筛选状态，未知 IP 沿用用量分析的空字符串条件。
+  const showIps = accountDisplayMode === 'full';
+  const unknownIp = t('monitoring.filter_unknown_client_ip');
+  const ipText = selectedClientIp === ''
+    ? unknownIp
+    : !showIps && selectedClientIp
+      ? t('monitoring.filter_ip_applied')
+      : selectedClientIp ?? '';
+
+  // 输入过程留在文本框内，回车触发失焦后只提交一次完整地址。
+  const applyClientIp = (input: HTMLInputElement) => {
+    if (!showIps) return;
+    const value = input.value.trim();
+    input.value = value;
+    const next = value === unknownIp ? '' : value || undefined;
+    if (next !== selectedClientIp) onClientIpChange(next);
+  };
+
   const autoRefreshLabel = shortLabel(
     t,
     'monitoring.auto_refresh_short',
@@ -167,6 +192,7 @@ export function MonitoringFiltersPanel({
   if (selectedProvider !== 'all') {
     activeFilterChips.push(findOptionLabel(providerOptions, selectedProvider));
   }
+  if (selectedClientIp !== undefined) activeFilterChips.push(ipText);
   if (selectedModel !== 'all') activeFilterChips.push(findOptionLabel(modelOptions, selectedModel));
   if (selectedChannel !== 'all') activeFilterChips.push(findOptionLabel(channelOptions, selectedChannel));
   if (hasUnmatchedApiKeySentinel) {
@@ -260,6 +286,45 @@ export function MonitoringFiltersPanel({
         size="sm"
         triggerClassName={styles.filterSelectTrigger}
       />
+      <div className={styles.filterSearchInputWrap}>
+        <Input
+          key={`${accountDisplayMode}:${ipText}`}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          readOnly={!showIps}
+          defaultValue={ipText}
+          placeholder={t(
+            showIps ? 'monitoring.filter_client_ip_placeholder' : 'monitoring.filter_ips_masked'
+          )}
+          aria-label={t('monitoring.client_ip')}
+          className={styles.filterSearchInput}
+          onBlur={(event) => applyClientIp(event.currentTarget)}
+          onKeyDown={(event) => {
+            if (!showIps || event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape') event.currentTarget.value = ipText;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }}
+          rightElement={
+            selectedClientIp !== undefined ? (
+              <button
+                type="button"
+                className={styles.clearClientIp}
+                aria-label={t('monitoring.clear_client_ip')}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onClientIpChange(undefined)}
+              >
+                <IconX size={14} />
+              </button>
+            ) : (
+              <IconSearch size={16} />
+            )
+          }
+        />
+      </div>
       <Select
         value={selectedStatus}
         options={statusOptions}

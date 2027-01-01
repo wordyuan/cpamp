@@ -20,6 +20,7 @@ import { AiProvidersOpenAIEditPage } from '@/pages/AiProvidersOpenAIEditPage';
 import { AiProvidersOpenAIModelsPage } from '@/pages/AiProvidersOpenAIModelsPage';
 import { AiProvidersVertexEditPage } from '@/pages/AiProvidersVertexEditPage';
 import { OAuthPage } from '@/pages/OAuthPage';
+import { IpDatabasePage } from '@/features/ipDatabase/IpDatabasePage';
 import { UsageAnalyticsPage } from '@/pages/UsageAnalyticsPage';
 import { AnnualReviewPage } from '@/pages/AnnualReviewPage';
 import { AnnualStoryPage } from '@/pages/AnnualStoryPage';
@@ -331,6 +332,7 @@ const mainRoutes: RouteObject[] = [
   { path: '/ai-providers/*', element: <AiProvidersPage /> },
   { path: '/accounts', element: <AccountsPage /> },
   { path: '/oauth', element: <OAuthPage /> },
+  { path: '/ip-database', element: <IpDatabasePage /> },
   {
     path: '/usage-analytics',
     element: (

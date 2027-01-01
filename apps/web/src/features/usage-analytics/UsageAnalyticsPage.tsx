@@ -8,6 +8,7 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { downloadBlob } from '@/utils/download';
 import { AnalyticsFilterToolbar } from './components/AnalyticsFilterToolbar';
 import { EntityDetailDrawer, type EntityDrawerTarget } from './components/EntityDetailDrawer';
+import { ClientIPTab } from './components/ClientIPTab';
 import { HeatmapTab } from './components/HeatmapTab';
 import { InsightsTab } from './components/InsightsTab';
 import { MonitoringPausedNotice } from './components/MonitoringPausedNotice';
@@ -89,7 +90,7 @@ function UsageAnalyticsPageInner() {
   );
 
   const canExportCsv = Boolean(
-    csvExport && !usage.activeDataStale && !usage.isTransitioning
+    usage.activeTab !== 'ips' && csvExport && !usage.activeDataStale && !usage.isTransitioning
   );
 
   const handleExportCsv = useCallback(() => {
@@ -130,6 +131,7 @@ function UsageAnalyticsPageInner() {
     Boolean(usage.telemetryError) &&
     usage.telemetryError !== errorMessage;
   const showEmptyWorkspaceBanner =
+    usage.activeTab !== 'ips' &&
     !usage.loading &&
     !errorMessage &&
     !showTelemetryError &&
@@ -242,6 +244,10 @@ function UsageAnalyticsPageInner() {
                 onInspectEntity={setInspectedEntity}
                 suppressErrorBanner
               />
+            ) : null}
+
+            {usage.activeTab === 'ips' && isCurrentLayer && !errorMessage && usage.enabled ? (
+              <ClientIPTab key={usage.analyticsSecurityScopeKey} usage={usage} />
             ) : null}
 
             {usage.activeTab === 'rhythm' ? (

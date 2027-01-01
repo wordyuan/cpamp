@@ -100,6 +100,7 @@ export type FocusSnapshot = {
   searchInput: string;
   selectedAccount: string;
   selectedProvider: string;
+  selectedClientIp?: string;
   selectedModel: string;
   selectedChannel: string;
   selectedApiKeyHash: string;
@@ -226,6 +227,7 @@ export const buildMonitoringInitialStateFromQuery = (
   const hasStructuredScopeFilter = Boolean(
     authFile ||
     authIndex ||
+    params.has('client_ip') ||
     clientCategory ||
     failCode ||
     projectId ||

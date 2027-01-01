@@ -15,6 +15,8 @@ describe('MonitoringFiltersPanel time ranges', () => {
   it('places yesterday after today in the Request Monitoring presets', () => {
     const markup = renderToStaticMarkup(
       <MonitoringFiltersPanel
+        accountDisplayMode="full"
+        onClientIpChange={() => {}}
         timeRange="today"
         customRange={null}
         autoRefreshMs="30000"
@@ -66,6 +68,8 @@ describe('MonitoringFiltersPanel time ranges', () => {
   it('renders visible and clearable active drilldown chips such as auth_index', () => {
     const markup = renderToStaticMarkup(
       <MonitoringFiltersPanel
+        accountDisplayMode="full"
+        onClientIpChange={() => {}}
         timeRange="today"
         customRange={null}
         autoRefreshMs="30000"
@@ -126,6 +130,8 @@ describe('MonitoringFiltersPanel time ranges', () => {
     act(() => {
       renderer = create(
         <MonitoringFiltersPanel
+          accountDisplayMode="full"
+          onClientIpChange={() => {}}
           timeRange="today"
           customRange={null}
           autoRefreshMs="30000"
@@ -193,6 +199,8 @@ describe('MonitoringFiltersPanel time ranges', () => {
     act(() => {
       renderer = create(
         <MonitoringFiltersPanel
+          accountDisplayMode="full"
+          onClientIpChange={() => {}}
           timeRange="today"
           customRange={null}
           autoRefreshMs="30000"

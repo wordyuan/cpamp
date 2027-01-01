@@ -376,6 +376,8 @@ export interface MonitoringScopeFilters {
   apiKeyHashes?: string[];
   status?: 'all' | 'success' | 'failed';
   minLatencyMs?: number;
+  // 空字符串匹配未知来源，undefined 表示不限。
+  clientIp?: string;
   cacheStatus?: string;
   headerTraceId?: string;
 }

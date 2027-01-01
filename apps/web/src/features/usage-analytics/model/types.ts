@@ -3,7 +3,7 @@ import type { UsageVisibleTimeRange } from '@/components/usage/timeRangePresets'
 import type { CredentialInfo } from '@/types/sourceInfo';
 import type { buildSourceInfoMap } from '@/utils/sourceResolver';
 
-export type UsageAnalyticsTab = 'insights' | 'performance' | 'rhythm';
+export type UsageAnalyticsTab = 'insights' | 'performance' | 'rhythm' | 'ips';
 
 export type CanonicalAnalyticsTab = UsageAnalyticsTab;
 

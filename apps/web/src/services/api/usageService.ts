@@ -1044,6 +1044,7 @@ export interface MonitoringAnalyticsFilters {
   auth_files?: string[];
   auth_indices?: string[];
   api_key_hashes?: string[];
+  client_ips?: string[];
   source_hashes?: string[];
   project_ids?: string[];
   request_types?: string[];
@@ -1088,6 +1089,7 @@ export interface MonitoringAnalyticsInclude {
   credential_timeline?: boolean;
   api_key_timeline?: boolean;
   api_key_stats?: boolean;
+  client_ip_stats?: boolean;
   filter_options?: boolean;
   filter_selectors?: boolean;
   heatmap?: boolean;
@@ -1734,6 +1736,37 @@ export interface MonitoringAnalyticsApiKeyTimelinePoint {
   failure_rate?: number;
 }
 
+export interface ClientIPLocation {
+  asn?: string;
+  style?: 'compact' | 'single' | 'full';
+  wrap?: boolean;
+  /** 离线地名或局域网标记 local，缺省表示未知。 */
+  region?: string;
+  /** 离线库提供的运营商，缺省时隐藏标签。 */
+  isp?: string;
+  as_org?: string;
+  company?: string;
+}
+
+export interface MonitoringAnalyticsClientIPStatRow {
+  client_ip: string;
+  calls: number;
+  success_calls: number;
+  failure_calls: number;
+  success_rate: number;
+  input_tokens: number;
+  output_tokens: number;
+  reasoning_tokens: number;
+  cached_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  total_tokens: number;
+  cost: number;
+  average_latency_ms: number | null;
+  last_seen_ms: number;
+  models?: MonitoringAnalyticsAccountModelStatRow[];
+}
+
 export interface MonitoringAnalyticsApiKeyStatRow {
   id: string;
   api_key_hash: string;
@@ -2159,6 +2192,7 @@ export interface MonitoringAnalyticsResponse {
   credential_timeline?: MonitoringAnalyticsCredentialTimelinePoint[];
   api_key_timeline?: MonitoringAnalyticsApiKeyTimelinePoint[];
   api_key_stats?: MonitoringAnalyticsApiKeyStatRow[];
+  client_ip_stats?: MonitoringAnalyticsClientIPStatRow[];
   filter_options?: MonitoringAnalyticsFilterOptions;
   task_buckets?: MonitoringAnalyticsTaskBucketRow[];
   recent_failures?: MonitoringAnalyticsRecentFailure[];
@@ -3872,7 +3906,47 @@ export const dashboardApi = {
   },
 };
 
+export interface IpRegionPlan {
+  version: string;
+  ipv4: boolean;
+  ipv6: boolean;
+  bytes: number;
+}
+
 export const monitoringAnalyticsApi = {
+  // 大批量统计只补查当前可见地址，沿用面板鉴权和请求取消机制。
+  getClientIPLocations: async (
+    base: string,
+    managementKey: string | undefined,
+    ips: string[],
+    signal: AbortSignal
+  ): Promise<Record<string, ClientIPLocation>> =>
+    withUsageServiceError(async () => {
+      const response = await axios.post<Record<string, ClientIPLocation>>(
+        buildUrl(base, '/usage-service/ipregion/lookup'),
+        ips,
+        { timeout: USAGE_SERVICE_TIMEOUT_MS, headers: authHeaders(managementKey), signal }
+      );
+      return response.data;
+    }),
+  // 检查仅获取库的变更信息，下载由用户确认后单独触发。
+  checkIpRegion: async (base: string, key: string, signal: AbortSignal) => {
+    const response = await axios.post<IpRegionPlan>(
+      buildUrl(base, '/usage-service/ipregion/check'),
+      null,
+      { headers: authHeaders(key), timeout: 20_000, signal }
+    );
+    return response.data;
+  },
+  // 只提交刚确认的版本，服务端独立确定下载来源并校验文件。
+  updateIpRegion: async (base: string, key: string, version: string, signal: AbortSignal) => {
+    const response = await axios.post<{ updated: boolean }>(
+      buildUrl(base, '/usage-service/ipregion/update'),
+      { version },
+      { headers: authHeaders(key), timeout: 190_000, signal }
+    );
+    return response.data;
+  },
   getHeaderSnapshots: async (
     base: string,
     managementKey: string | undefined,

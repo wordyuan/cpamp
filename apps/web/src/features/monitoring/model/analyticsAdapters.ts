@@ -371,6 +371,10 @@ export const buildAnalyticsFilters = (
   if (isActiveFilterValue(scopeFilters.requestType)) {
     filters.request_types = [scopeFilters.requestType!.trim()];
   }
+  // 空地址单独匹配未记录 IP 的请求。
+  if (scopeFilters.clientIp !== undefined) {
+    filters.client_ips = [scopeFilters.clientIp];
+  }
   if (isActiveFilterValue(scopeFilters.clientCategory)) {
     filters.client_category = scopeFilters.clientCategory!.trim();
   }

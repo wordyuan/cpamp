@@ -354,11 +354,17 @@ describe('RealtimeEventsPanel', () => {
     expect(markup).not.toContain(styles.realtimeFailureTooltip);
   });
 
+  it('shows the client address only in full mode', () => {
+    const row = baseRow({ clientIp: '2001:db8::a' });
+    expect(renderPanel(row)).not.toContain('2001:db8::a');
+    expect(renderPanel(row, { accountDisplayMode: 'full' })).toContain('>2001:db8::a</td>');
+  });
+
   it('renders safe defaults when optional usage fields are missing', () => {
     const markup = renderPanel(baseRow({ reasoningTokens: 0 }));
 
     expect(markup).toContain('<colgroup>');
-    expect(markup.match(/<col\b/g)).toHaveLength(10);
+    expect(markup.match(/<col\b/g)).toHaveLength(11);
     expect(
       markup.match(new RegExp(`class="[^"]*${styles.realtimeSettingValue}[^"]*">-</span>`, 'g'))
     ).toHaveLength(2);

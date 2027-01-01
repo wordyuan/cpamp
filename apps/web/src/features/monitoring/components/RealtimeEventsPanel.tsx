@@ -1354,10 +1354,12 @@ export function RealtimeEventsPanel({
             <col />
             <col />
             <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
               <th>{sourceApiKeyLabel}</th>
+              <th>{t('monitoring.client_ip')}</th>
               <th>{t('monitoring.column_model')}</th>
               <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{requestStatusLabel}</th>
@@ -1452,6 +1454,9 @@ export function RealtimeEventsPanel({
                         ) : null}
                       </div>
                     </div>
+                  </td>
+                  <td className={styles.monoCell} style={{ overflowWrap: 'anywhere' }}>
+                    {accountDisplayMode === 'full' ? row.clientIp || '—' : '•••'}
                   </td>
                   <td>
                     <div
@@ -1603,7 +1608,7 @@ export function RealtimeEventsPanel({
             })}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={10}>{emptyState}</td>
+                <td colSpan={11}>{emptyState}</td>
               </tr>
             ) : null}
           </tbody>

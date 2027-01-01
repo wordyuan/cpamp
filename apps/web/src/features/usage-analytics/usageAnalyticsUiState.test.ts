@@ -69,7 +69,7 @@ describe('usageAnalyticsUiState', () => {
   });
 
   it('uses insights + today defaults when storage is empty', () => {
-    expect(CANONICAL_ANALYTICS_TABS).toEqual(['insights', 'performance', 'rhythm']);
+    expect(CANONICAL_ANALYTICS_TABS).toEqual(['insights', 'performance', 'rhythm', 'ips']);
     expect(getDefaultUsageAnalyticsUiState()).toEqual({
       activeTab: 'insights',
       filters: USAGE_ANALYTICS_DEFAULT_FILTERS,

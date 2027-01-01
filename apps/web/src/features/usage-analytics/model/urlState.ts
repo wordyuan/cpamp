@@ -47,6 +47,7 @@ export const CANONICAL_ANALYTICS_TABS: readonly CanonicalAnalyticsTab[] = [
   'insights',
   'performance',
   'rhythm',
+  'ips',
 ];
 
 export const CUBE_METRIC_KEYS: readonly UsageCubeMetricKey[] = [
@@ -76,6 +77,7 @@ const CANONICAL_TAB_BY_RAW_KEY: Record<string, CanonicalAnalyticsTab> = {
   performance: 'performance',
   heatmap: 'rhythm',
   rhythm: 'rhythm',
+  ips: 'ips',
 };
 
 export const resolveCanonicalAnalyticsTab = (rawTab: unknown): CanonicalAnalyticsTab => {
@@ -157,6 +159,7 @@ const TAB_VALID: Record<UsageAnalyticsTab, true> = {
   insights: true,
   performance: true,
   rhythm: true,
+  ips: true,
 };
 const CUBE_METRIC_VALID: Record<UsageCubeMetricKey, true> = {
   cost: true,
