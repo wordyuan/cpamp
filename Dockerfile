@@ -1,3 +1,11 @@
+# syntax=docker/dockerfile:1
+# 固定官方快照并校验文件，运行时不需要访问外网。
+FROM scratch AS ipregion
+ARG IP2REGION_REV=6a53f6acfca7c3a5bdaa953cd1745fc7dc6b920f
+ADD --checksum=sha256:6521281ff8f6a9c03559cf8b140fc7d7e884e1d56fb439cc3e32dc533c8aea4e --chmod=644 https://raw.githubusercontent.com/lionsoul2014/ip2region/$IP2REGION_REV/data/ip2region_v4.xdb /ipregion/ip2region_v4.xdb
+ADD --checksum=sha256:ff19d609aed160428dc1070af2a9bcd1ddefbb2e74704086f6da701e4ef586f4 --chmod=644 https://raw.githubusercontent.com/lionsoul2014/ip2region/$IP2REGION_REV/data/ip2region_v6.xdb /ipregion/ip2region_v6.xdb
+ADD --checksum=sha256:fe01f2f8fcaafac539154e6aa80b0b7f8af54e01dc4d52322f72971991c6280e --chmod=644 https://raw.githubusercontent.com/lionsoul2014/ip2region/$IP2REGION_REV/LICENSE.md /ipregion/LICENSE.md
+
 # Official v8 pin shared by the default bundle and private amd64/arm64 proofs.
 # No version/hash override is accepted for this pin.
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS cpa-v8-download
@@ -286,7 +294,9 @@ ARG VERSION
 ARG SOURCE_COMMIT
 LABEL org.opencontainers.image.version=$VERSION \
       org.opencontainers.image.revision=$SOURCE_COMMIT \
-      org.opencontainers.image.source="https://github.com/cpamp-hq/cpamp"
+      org.opencontainers.image.source="https://github.com/wordyuan/cpamp"
+COPY --from=ipregion /ipregion/ /usr/share/ip2region/
+ENV CPAMP_IP2REGION_DIR=/usr/share/ip2region
 COPY --from=supervisor-build /out/cpamp-launcher /usr/local/bin/cpamp-launcher
 COPY --from=supervisor-build /out/cpamp-runtime-supervisor /usr/local/bin/cpamp-runtime-supervisor
 COPY --from=web-package-test /out/cpamp /usr/local/bin/cpamp

@@ -1,3 +1,5 @@
+> **个性化版 v2** · [升级、回滚与后续同步](docs/ip-stats-v2.md) · 默认镜像 `ghcr.io/wordyuan/cpamp:latest`。首次从 v1 迁移请先固定旧镜像，使用迁移脚本。下方为上游说明。
+
 <div align="center">
 
 <picture>

@@ -5,12 +5,12 @@ services:
       dockerfile: Dockerfile
       target: slim
       # Fail-closed identity: local builds must export
-      # SOURCE_COMMIT="$(git rev-parse HEAD)" (VERSION defaults to dev).
+      # SOURCE_COMMIT="$(git rev-parse HEAD)".
       args:
-        VERSION: '${VERSION:-dev}'
+        VERSION: '${VERSION:-v2.0.4}'
         SOURCE_COMMIT: '${SOURCE_COMMIT:-}'
         BUILD_DATE: '${BUILD_DATE:-}'
-    image: seakee/cpamp:slim
+    image: '${CPAMP_IMAGE:-ghcr.io/wordyuan/cpamp:v2-slim}'
     restart: unless-stopped
     stop_grace_period: 150s
     ports:
@@ -18,6 +18,7 @@ services:
     environment:
       CPAMP_PUBLIC_ORIGIN: "${CPAMP_PUBLIC_ORIGIN:-}"
       CPAMP_DRAIN_TIMEOUT: "${CPAMP_DRAIN_TIMEOUT:-90s}"
+      USAGE_TRUSTED_PROXY_IP: '${USAGE_TRUSTED_PROXY_IP:-}'
       USAGE_COLLECTOR_MODE: "auto"
       USAGE_RESP_QUEUE: "usage"
       USAGE_RESP_POP_SIDE: "right"

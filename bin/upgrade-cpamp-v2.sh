@@ -581,6 +581,8 @@ valid_inherited_env_name() {
   case "$k" in
     PATH|HOME|USER|LOGNAME|SHELL|PWD|OLDPWD|TMPDIR|TZ|IFS|ENV|BASH_ENV|PORT|HOST|HOSTNAME|HTTP_ADDR|PANEL_PATH|LISTEN_ADDR|VERSION|SOURCE_COMMIT|BUILD_DATE)
       fail "--inherit-env forbids reserved or internal variable: $k" ;;
+    # Only inherit the existing single trusted proxy on explicit request. Manager validates its IP literal.
+    USAGE_TRUSTED_PROXY_IP) return 0 ;;
     GO*|LD_*|DYLD_*|USAGE_*|CPA_*|CPAMP_*|DOCKER_*|COMPOSE_*)
       fail "--inherit-env forbids reserved or internal variable: $k" ;;
   esac
@@ -2818,15 +2820,14 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # Switch the default target to slim when runtime CPA acquisition lands.
       target: full
       # The image fails closed unless VERSION and a 40-hex SOURCE_COMMIT are
       # supplied. Local builds must export SOURCE_COMMIT="$(git rev-parse HEAD)".
       args:
-        VERSION: '${VERSION:-dev}'
+        VERSION: '${VERSION:-v2.0.4}'
         SOURCE_COMMIT: '${SOURCE_COMMIT:-}'
         BUILD_DATE: '${BUILD_DATE:-}'
-    image: '${CPAMP_IMAGE:-seakee/cpamp:latest}'
+    image: '${CPAMP_IMAGE:-ghcr.io/wordyuan/cpamp:latest}'
     restart: unless-stopped
     stop_grace_period: 150s
     ports:

@@ -1,3 +1,5 @@
+> **IP statistics fork v2** · [Docker migration and rollback guide in Chinese](docs/ip-stats-v2.md). Pin your v1 image before migrating. The upstream instructions below use different images.
+
 <div align="center">
 
 <picture>
