@@ -140,8 +140,9 @@ func normalizeManagedKeyDirectoryAlias(origin string, nameRevision int64, name s
 	return trimmed
 }
 
+// LoadAll 在同一只读快照中合并密钥与别名，避免默认的 BEGIN IMMEDIATE 与采集、补算争用写锁。
 func (r *repository) LoadAll(ctx context.Context) ([]model.APIKeyAlias, error) {
-	tx, err := r.db.BeginTx(ctx, nil)
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}

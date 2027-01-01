@@ -19,6 +19,38 @@ func testSHA256Hex(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// 后台任务持有写锁时，首页仍应读到上一次已提交的别名快照。
+func TestLoadAllDuringPendingWrite(t *testing.T) {
+	db, err := sqliterepo.Open(filepath.Join(t.TempDir(), "aliases.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	hash := testSHA256Hex("client")
+	repo := New(db)
+	if err := repo.UpsertMany(ctx, []model.APIKeyAlias{{APIKeyHash: hash, Alias: "before", UpdatedAtMS: 100}}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "update api_key_aliases set alias = 'pending' where api_key_hash = ?", hash); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := repo.LoadAll(ctx)
+	if err != nil {
+		t.Fatalf("read aliases while writer is active: %v", err)
+	}
+	if len(items) != 1 || items[0].Alias != "before" {
+		t.Fatalf("expected committed alias only, got %#v", items)
+	}
+}
+
 func TestLoadAllSupportsMinimalV1SchemaWithoutFreshKeyTables(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "minimal-v1.sqlite")
 	db, err := sql.Open("sqlite", dbPath)
